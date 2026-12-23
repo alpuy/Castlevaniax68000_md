@@ -46,11 +46,13 @@ def maps(rec):
     return res,out
 def rgbmd(w):
     return TRGB[np.asarray(w).astype(int)>>2]
-def tabla():
+TABS=((1,1),(1.25,1),(1,2.),(1.1,1.6))   # (ganancia de croma, peso del croma): cada fase usa la que mas se le parece (TABSEC)
+def tabla(g=1,wc=1):
     """los 16384 colores (5-5-4 bits) -> los 512 de la Mega Drive. No se redondea cada componente por separado: los grises calidos acababan verdes"""
     M=np.stack([a.ravel() for a in np.meshgrid(*[np.arange(8)]*3,indexing='ij')],1); T=np.array([[.30,.59,.11],[.5,0,-.5],[-.5,1,-.5]]).T
-    w=np.arange(16384)*4; C=np.stack([w>>6&31,w>>11&31,w>>1&30],1)/31.@T; m=M/7.@T; return M[np.concatenate([((C[i:i+2048,None]-m[None])**2).sum(-1).argmin(1) for i in range(0,16384,2048)])]
-TRGB=tabla()
+    w=np.arange(16384)*4; C=np.stack([w>>6&31,w>>11&31,w>>1&30],1)/31.@T; m=M/7.@T; C[:,1:]*=g*wc; m[:,1:]*=wc; return M[np.concatenate([((C[i:i+2048,None]-m[None])**2).sum(-1).argmin(1) for i in range(0,16384,2048)])]
+TRGBS=[tabla(*t) for t in TABS]; TRGB=TRGBS[0]
+TABSEC=[2 if s in(6,21,23,28,29,30) else 0 for s in range(31)] if 'LUTK' not in os.environ else [int(os.environ['LUTK'])]*31
 # las distancias entre colores se miden en (luz, rojo-azul, verde-magenta): un tinte verde en un gris se nota mas que un poco de luz
 TCO=3.4*np.array([[.30,.59,.11],[.4,0,-.4],[-.45,.9,-.45]]).T
 W0=W=np.ones(3)
@@ -159,13 +161,16 @@ def objetos(sec):
 RAMPA={4:{**{i:(i-2)//2 for i in range(2,12)},**{i:(i-16)//2 for i in range(16,26)}}}
 FIJOS={4:[17,19,21,23,25]}
 def go(rec):
-    global PAL,W
+    global PAL,W,TRGB
+    TRGB=TRGBS[TABSEC[rec['sec']]]
     np.random.seed(1); sec=rec['sec']; pals=np.stack(rec['pals']); p=np.frombuffer(np.median(pals.reshape(len(pals),-1,2)@np.array([256,1]),0).astype('>u2').tobytes(),'>u2')
     if sec in(24,26): p=np.frombuffer(pals[int(np.argmax([rgbmd(np.frombuffer(q.tobytes(),'>u2')).sum() for q in pals]))].tobytes(),'>u2')
+    if sec==6:   # chorros de la fuente: 64 colores que solo se cargan (y giran) al llegar a ella; aqui, su valor medio
+        p=p.copy(); p[192:224]=18<<11|20<<6|27<<1; p[224:256]=14<<11|14<<6|28<<1
     ex=np.zeros(16,int) if rec.get('lnt') is None else rec['lnt'][128,2:18].astype(int)
     PAL=rgbmd(np.concatenate([p,ex])); PZ=np.concatenate([p,ex])==0   # color 0000 = transparente en texto, sprites y BG
     # paletas de sprites que el juego carga a mitad de fase (jefes y demas): cada color pasa a ser su valor en todas ellas
-    VP,VS,CAM=VU.get(sec,([],{},None)); nv=sum(n for _,n in VP); vs=[np.concatenate([p[:256],q]) for q,n in VP if n>=.05*nv and (np.concatenate([p[:256],q])!=p).any()]; sh=[n/nv for q,n in VP if n>=.05*nv and (np.concatenate([p[:256],q])!=p).any()]
+    VP,VS,CAM=rec.get('vu') or VU.get(sec,([],{},None)); nv=sum(n for _,n in VP); vs=[np.concatenate([p[:256],q]) for q,n in VP if n>=(.01 if sec==28 else .05)*nv and (np.concatenate([p[:256],q])!=p).any()]; sh=[n/nv for q,n in VP if n>=(.01 if sec==28 else .05)*nv and (np.concatenate([p[:256],q])!=p).any()]
     if vs: PZ[256:512]&=np.stack([v[256:512]==0 for v in vs]).all(0); print('fase',sec+1,'otras paletas',[(round(h,2),sorted({int(i)//16-16 for i in np.nonzero(v!=p)[0]})) for h,v in zip(sh,vs)])
     wv=np.array([max(.15,1-sum(sh))]+[max(.15,h) for h in sh],float); wv/=wv.sum(); W=np.concatenate([W0*w_ for w_ in wv]); PAL2=[rgbmd(np.concatenate([v,ex])) for v in vs]
     # colores del fondo que el juego reescribe a mitad de fase (el 91 de la fase 9): sus extremos cuentan como dos paletas mas, para no usarlos de sustitutos de otros
@@ -178,6 +183,7 @@ def go(rec):
     if sec==13:
         for c,pat in EX['bg13']: rec['bgc'][(c,pat)]+=300
     if sec==15: comp=luna(rec,PZ)
+    if sec==29: comp=rec['llamas'][:3].astype(int).reshape(3,12,8,16,8).transpose(0,1,3,2,4).reshape(-1,64); comp=np.where(comp==0,-1,comp)
     if sec==0:   # la capa de texto usa la paleta 0: cuenta como caracteres BG
         tvr=rec['shots'][0]; P=[np.unpackbits(tvr[k*0x20000+0x1000:k*0x20000+0x8000].reshape(224,128)[:,:64],axis=1) for k in range(4)]; im=sum(P[k].astype(np.uint8)<<k for k in range(4))
         for y in range(0,224,8):
@@ -192,7 +198,11 @@ def go(rec):
         a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; h[PZ[256+c*16:272+c*16]]=0; use[c]+=h*min(n,60)
     for (c,pat),n in VS.items():
         a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; h[PZ[256+c*16:272+c*16]]=0; use[c]+=h*min(n,30)
+    if sec==28: use[7]*=2.5   # la esfera azul de la Muerte: sin esto sus tonos oscuros se van al negro
     font=np.zeros(16); f=np.frombuffer(FONT,np.uint8); font=np.bincount(f.ravel(),minlength=16)*20.; font[0]=0
+    if sec==30: font*=6.
+    if sec==28: # que el marcador no pierda el rojo y el naranja
+        font*=6.; print('usos',{c:int(v.sum()) for c,v in use.items()},'fuente',font.astype(int).tolist(),[PAL2[0][256+i].tolist() if PAL2 else 0 for i in range(16)])
     use[0]=use[0]+font
     cs=sorted(use); tot=sum(use[c].sum() for c in cs)
     def cost(g):
@@ -219,10 +229,27 @@ def go(rec):
     for k,o in mout.items():
         idx=(o&0x3ff)|((o&0x400)<<0); u,n=np.unique(idx,return_counts=True)
         for a,b in zip(u,n): used[int(a)]+=int(b)
+    todos=sorted(used)
+    if sec in CUB:   # solo los tiles que la fase puede llegar a leer (cubre.py); mas los de zonas del mapa que no lee ninguna: trozos que el juego copia de sitio
+        used=collections.Counter()
+        for k,d in mres:
+            o=mout[k].astype(int); c=(d-0xe50000>>8)+((np.arange(len(o))*2+(d&255))>>8); z=np.zeros(768,bool)
+            for v in CUB.values():
+                if len(v)==768: z|=v
+            z=CUB[sec]|(~z if sec<24 else False); o=o[z[np.minimum(c,767)]]
+            for a,b in zip(*np.unique(o&0x7ff,return_counts=True)): used[int(a)]+=int(b)
+        used[0]+=0
+        for i in np.nonzero(CUB.get('t%d'%sec,np.zeros(1)))[0]: used[int(i)]+=8   # trozos sueltos (muros que se rompen, animaciones)
+        todos=sorted(set(todos)|set(used))
+    if sec==29: used=collections.Counter({0:200}); todos=[]   # en el salon en llamas solo se ven el fondo BG y las llamas
     # tileset: ultimo destino en e1..e3
     tv=rec['shots'][0][0x10000:0x50000]
     ids=sorted(used); T=np.stack([tv[((i&0x3ff)+((i&0x400)<<1))*64:][:64] for i in ids])
     cw=np.array([min(used[i],200) for i in ids],float)
+    if sec==28: cw=np.array([min(used[i],4000) for i in ids],float)**.8   # galeria: mandan las superficies grandes (cuadro, hierba, suelo)
+    if sec==6:   # la fuente solo sale una vez, pero es lo que mas se mira: chorros y pila cuentan mas
+        PI=np.array([[int(v)>>6&31,int(v)>>11&31,int(v)>>1&31] for v in p[:512]]); pil=(PI[:,0]-PI[:,2]>=2)&(PI[:,0]-PI[:,2]<=7)&(PI[:,0]>=9)&(PI[:,0]>=PI[:,1])&(PI[:,1]>=PI[:,2])
+        ch=np.array([(t>=192).sum() for t in T]); pi=np.array([pil[t].mean() for t in T]); print('fuente: chorros',(ch>0).sum(),'pila',(pi>.6).sum()); cw*=1+30*(ch>3)+10*(pi>.6)
     if sec==5: # la charca (tiles lisos translucidos) la hace el motor tintando la paleta: aqui queda transparente
         for n in range(len(ids)):
             if T[n].any() and np.isin(T[n],(23,31)).all() and (T[n]==31).sum()>=16: T[n]=0
@@ -242,7 +269,7 @@ def go(rec):
     ncmp=len(cnt); FJ=FIJOS.get(sec,[]); RP=RAMPA.get(sec,{})
     if comp is not None:
         cc=np.stack([np.bincount(t[t>=0],minlength=528) for t in comp]).astype(float); m=cc.any(1); wc=np.where(m,1.,0.)*np.where(np.arange(len(m))<1024,1.,.6)*cw.sum()*(float(os.environ.get('CW','.4')) if sec!=15 else .15)/m.sum()
-        if sec!=15: cw=np.concatenate([cw,wc]); cnt=np.vstack([cnt,cc]); nz=[i for i in nz if i<nt]+[ncmp+int(i) for i in np.nonzero(m)[0]]; cw[nt:ncmp]*=0.02
+        if sec!=15: cw=np.concatenate([cw,wc]); cnt=np.vstack([cnt,cc]); nz=[i for i in nz if i<nt]+[ncmp+int(i) for i in np.nonzero(m)[0]]; cw[nt:ncmp]*=0.02 if sec!=29 else 1.
         else: cc[:]=cc.sum(0); cnt=np.vstack([cnt,cc]); cw=np.concatenate([cw,wc]); nz+=list(range(ncmp,ncmp+len(cc)))   # toda la luna en una linea
     nx0=len(cnt); OB=[(n,iguales(im) if n[:3]=='eng' else [trozos(a) for a in im],pos) for n,im,pos in objetos(sec)]
     if OB:   # sus colores tambien cuentan al repartir las paletas
@@ -352,7 +379,7 @@ def go(rec):
                 tm.append(tt[b])
         txt=(b''.join(tl),np.array(tm,np.uint16)|int(linb[0])<<13); print('texto fase1 tiles',len(tl))
     cmpo=None
-    if comp is not None:
+    if comp is not None and sec!=29:
         lb=lab[ncmp:ncmp+len(comp)]; Q=np.stack([np.where(t<0,0,near[l][t]) for t,l in zip(comp,lb)]).astype(int); pack=lambda t:bytes(((t[0::2]<<4)|t[1::2]).astype(np.uint8))
         if sec==15:
             v=Q.reshape(10,8,64); o=[]
@@ -389,6 +416,15 @@ def go(rec):
         h=np.bincount(texto(rec)[64:224,:512].ravel(),minlength=16)[1:]; k=np.argsort(-h)[:4]; m=np.average(pf[257+k],axis=0,weights=h[k]); ref[32]=257+int(k[np.argmin(((pf[257+k]-m)**2*W).sum(1)+99*(np.abs(pf[257+k,:3]).sum(1)<.01))]); print('noche',ref[32],PAL[ref[32]])
     ee=e.min(1)[:ncmp]/np.maximum(1,cnt[:ncmp].sum(1)); k=np.argsort(-ee)[:6]; print('peores',sec+1,'media>3:',int((ee>3).sum()),[(round(float(ee[j]),1),round(float(cw[j]),4)) for j in k],'LN',[[tuple(map(int,PAL[r][:3])) if r>=0 else -1 for r in l] for l in LN[2:]])
     rms=np.sqrt((e.min(1)*cw).sum()/max(1,(cnt.sum(1)*cw).sum()))
+    if sec==29:
+        l=int(np.argmin([(cc.sum(0)*d.min(1)).sum() for d in ds])); mm=near[l].copy(); q=np.where(comp<0,0,mm[np.maximum(comp,0)]).astype(np.uint8); dl={bytes(32):0}; nm=[]
+        for t in q: t=t.reshape(8,8); nm.append(dl.setdefault(bytes((t[:,0::2]<<4|t[:,1::2]).ravel()),len(dl)))
+        cmpo=(b''.join(list(dl)[1:]),np.array([(480+v)|l<<13 if v else 480 for v in nm],np.uint16)); print('llamas: tiles',len(dl)-1,'linea',l)
+    falta=[i for i in todos if i not in used]
+    if falta:   # los que no se guardan apuntan al guardado mas parecido
+        g8=lambda l:np.stack([pf[tv[((i&0x3ff)+((i&0x400)<<1))*64:][:64]][:,:3].reshape(8,8,3).reshape(4,2,4,2,3).mean((1,3)).ravel() for i in l]); A=g8(falta); B=g8(ids)
+        for j in range(0,len(falta),64):
+            for i,m in zip(falta[j:j+64],((A[j:j+64,None]-B[None])**2).sum(-1).argmin(1)): tab[i]=tab[ids[m]]
     return dict(alt=alt,xob=xob,lorb=lorb,ag=(AG,(np.rint(bg)[2]*512+np.rint(bg)[1]*32+np.rint(bg)[0]*2) if TR.any() else 0),refj=refj,sec=sec,txt=txt,comp=cmpo,tab=tab,tiles=b''.join(tiles),lut=lut,lin=lin,lutb=lutb,linb=linb,nb=nb,ref=ref,mres=mres,mout=mout,pal=p,rms=rms,sprcost=best)
 def fontpix():
     a=asset(('T',0x4455a)); n=len(a)//32; o=np.zeros((n,8,8),np.uint8)
@@ -400,8 +436,8 @@ def fontpix():
     return o
 FONT=fontpix()
 if __name__=='__main__':
-    rec=pickle.load(open(R+'rec.pkl','rb'))
-    VU=pickle.load(open(R+'vuelos.pkl','rb')); ORBE=rec[0]['orbe']; EX=pickle.load(open(R+'extra.pkl','rb'))
+    rec=pickle.load(open(R+'rec.pkl','rb'))+pickle.load(open(R+'salas.pkl','rb'))
+    CUB={k:v.astype(bool) for k,v in pickle.load(open(R+'cubre.pkl','rb')).items()}; VU=pickle.load(open(R+'vuelos.pkl','rb')); ORBE=rec[0]['orbe']; EX=pickle.load(open(R+'extra.pkl','rb'))
     with Pool() as p: r=p.map(go,rec,1)
     pickle.dump(r,open(R+'conv.pkl','wb')); tot=0;mk={}
     for q in r:

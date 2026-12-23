@@ -86,6 +86,8 @@ h_post: addq.w #1,0xFF0CAA
  jsr c_tick
  tst.w pend
  beq.s 1f
+ cmpi.w #30,hambre    | el bucle principal lleva 30 cuadros sin turno: no se encadena
+ bcc.s 1f
  subq.w #1,pend      | el tick se paso de un cuadro: el siguiente empieza ya (se recuperan hasta 2)
  bsr readpad
  addq.l #4,%sp
@@ -94,6 +96,41 @@ h_next: jmp TEXT+0x1834
 1: rts
  .global h_rts
 h_rts: rts
+| puertas: con la escena ya en negro (o al acabar de cruzar un porton) el juego borra los objetos ($175fe). Es el momento de
+| cambiar a los graficos de la sala nueva; los portones no repintan, asi que se hace aqui con la pantalla apagada un instante
+ .global h_sala,h_fin1,h_fin2,h_fin3
+h_sala: movem.l %d0-%d7/%a0-%a6,-(%sp)
+ moveq #0,%d0
+ move.w 0x1C(%a0),%d0
+ move.l %d0,-(%sp)
+ jsr c_sala
+ addq.l #4,%sp
+ movem.l (%sp)+,%d0-%d7/%a0-%a6
+ lea 0xFF0D16,%a1
+ move.w #0x3F,%d1
+ jmp TEXT+0x17608
+repin: tst.w redib
+ beq.s 1f
+ clr.w redib
+ movem.l %d0-%d7/%a0-%a6,-(%sp)
+ jsr TEXT+0x4294a
+ movem.l (%sp)+,%d0-%d7/%a0-%a6
+ move.w #0x8174,0xC00004
+1: rts
+h_fin1: jsr TEXT+0x14752
+ bsr.s repin
+ jmp TEXT+0x144f0
+h_fin2: move.w #0x200,0xFF0AB0
+ bsr.s repin
+ jmp TEXT+0x144f0
+h_fin3: jsr TEXT+0x14752
+ bsr.s repin
+ jmp TEXT+0x1454e
+| el bucle principal da una vuelta con un mecanismo activo (cd4): se pone a cero su cuenta de espera
+ .global h_lat
+h_lat: move.w #1,0xFF0CD6
+ clr.w hambre
+ rts
 
  .global h_build,build,palhalf,chconv
 | el original sube los graficos del protagonista al empezar el cuadro que muestra esta lista ($415ec los encola y $41728 los
@@ -309,6 +346,20 @@ cellw: move.l %a5,-(%sp)
  move.l (%sp)+,%a4
  move.l (%sp)+,%a5
  rts
+ .global cellfix
+| celda que se quedo sin tile por falta de memoria: se vuelve a pedir (desplazamiento en las copias de los planos)
+cellfix: moveq #0,%d0
+ move.w 6(%sp),%d0
+ movem.l %d2-%d6/%a0-%a2/%a4,-(%sp)
+ move.l %d0,%d2
+ lea 0xFF8000,%a0
+ move.w (%a0,%d2.l),%d4
+ clr.w (%a0,%d2.l)
+ bsr.s 1f
+ movem.l (%sp)+,%d2-%d6/%a0-%a2/%a4
+ rts
+1: movem.l %d2-%d6/%a0-%a2,-(%sp)
+ bra hc_cel
  .global h_cell
 h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  move.l %a5,%d2
@@ -327,6 +378,8 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  andi.w #0x1FFF,%d2
  or.w %d3,%d2
  move.w cull,%d3       | filas (de 8 en 8) que la camara nunca ensena: no gastan memoria
+ beq.s 1f
+ tst.w 0xFF0AA8      | fase 11: al cruzar el porton final la camara sube del todo
  beq.s 1f
  move.w %d2,%d1
  lsr.w #8,%d1
@@ -763,6 +816,20 @@ hc_fold: move.w %d4,%d1  | capa fundida: donde no hay escalera se ve el BG
  .global x6
 x6: movem.l %d0/%a0,-(%sp)
  move.l %a6,%d0
+ andi.l #0xFFFFFF,%d0
+ cmpi.l #0x600000,%d0
+ bcs.s 1f
+ cmpi.l #0x680000,%d0
+ bcs.s 2f
+1: movem.l %d1/%a1,-(%sp)   | tabla en RAM principal (cargada de disco) o ya en ROM
+ move.l %d0,-(%sp)
+ jsr c_x
+ addq.l #4,%sp
+ move.l %d0,%a6
+ movem.l (%sp)+,%d1/%a1
+ movem.l (%sp)+,%d0/%a0
+ rts
+2:
  andi.l #0x7FFFF,%d0
  lsr.l #8,%d0
  lsr.l #1,%d0
@@ -903,9 +970,17 @@ v_blank: movem.l %d0-%d7/%a0-%a6,-(%sp)
  jsr TEXT+0x18da
  jsr c_flush
  jsr s_frame
- tst.w 0xFF0CAE
+ addq.w #1,hambre
+ tst.w 0xFF0CD4
+ bne.s 3f
+ clr.w hambre
+3: tst.w 0xFF0CAE
  bne.s 1f
- jsr c_tick
+ cmpi.w #30,hambre
+ bcs.s 3f
+ move.w #26,hambre    | un cuadro entero para el bucle principal
+ bra.s 2f
+3: jsr c_tick
  bsr readpad
  movem.l (%sp)+,%d0-%d7/%a0-%a6
  jmp TEXT+0x1814
@@ -1343,9 +1418,15 @@ t_err: move.w #0x2700,%sr
  BV foldbw,0xFF2DD2
  BV fqh,0xFF2DD4
  BV tmp2,0xFF2DD8
+ BV tmp3,0xFF2D30
  BV xclr,0xFF2DDC
  BV vant,0xFF2DDE
  BV mezn,0xFF2DE4
+ BV fixpos,0xFF2DE6
+ BV fixaf,0xFF2DE8
+ BV stant,0xFF2DEA
+ BV hambre,0xFF2DEC
+ BV redib,0xFF2DFE
  BV fqt,0xFF2DD6
  BV dra,0xFF2F00
  BV PN,0xFF2E00
@@ -1359,3 +1440,20 @@ t_err: move.w #0x2700,%sr
  BV nst,0xFFF6BA
  BV mbind,0xFF2F40
  BV pqd,0xFF2F80
+
+| copo de nieve nuevo (fase 9): d1=x, d2=y
+ .global h_nieve
+h_nieve: move.w 0xFF2D36,%d0
+ addq.w #4,%d0
+ andi.w #0xFC,%d0
+ move.w %d0,0xFF2D36
+ lea PN,%a6
+ move.b #16,(%a6,%d0.w)
+ move.b %d1,1(%a6,%d0.w)
+ move.b %d2,2(%a6,%d0.w)
+ move.w %d0,%d1
+ lsr.w #2,%d1
+ andi.w #3,%d1
+ addq.w #1,%d1
+ move.b %d1,3(%a6,%d0.w)
+ rts

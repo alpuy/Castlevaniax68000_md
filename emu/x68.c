@@ -20,13 +20,13 @@ extern unsigned ppc_();
 static int rcopy; u32 acc[0x28000]; u32 pcnow; u8 ramw[0x44000];
 static int areg(u32 a){ if(a>=0xe00000&&a<0xe80000){u32 o=(a-0xe00000); return o<0x10000?-1:o<0x48000?4:o<0x50000?5:o<0x6e000?6:o<0x70000?7:o<0x80000?8:-1;}
  if(a>=0x20000+0x4664a+0x2c72&&a<0x20000+0x4664a+0x43b92){u32 o=a-0x6664a; return o<0x15592?0:o<0x19592?1:o<0x25d92?2:o<0x42f00?3:-1;} return -1;}
-u8 textw[0x48000];
-static void ac(u32 a,int w){ if(w&&a>=0x20000&&a<0x20000+0x4664a)textw[a-0x20000]=1; int r=areg(a&0xffffff); if(r<0)return; u32 p=pcnow-0x20000; if(p<0x50000)acc[p/2]|=1u<<(r*2+w); if(w&&r<4&&!(p>=0x3d632&&p<0x3d698))ramw[a-0x6664a]=1;}
+u8 textw[0x48000]; u8 tvR[0x30000]; u8 blkT[0x800]; /* tiles que dibujan los trozos sueltos de 32x32 (0x2852e) y de 8x8 (0x9576) */
+static void ac(u32 a,int w){ { u32 t_=(a&0xffffff)-0xe50000; if(!w&&t_<0x30000) tvR[t_]=1; } if(w&&a>=0x20000&&a<0x20000+0x4664a)textw[a-0x20000]=1; int r=areg(a&0xffffff); if(r<0)return; u32 p=pcnow-0x20000; if(p<0x50000)acc[p/2]|=1u<<(r*2+w); if(w&&r<4&&!(p>=0x3d632&&p<0x3d698))ramw[a-0x6664a]=1;}
 static u8 pendA,pendB; int tdrun; int tdcount;
 u32 wlog[1<<16][3]; int nw; int sndq[4096],nsnd;
 u32 unk; u8 savebuf[48]; int saveon;
 static u16 lineregs[256][16];
-static u32 rd8(u32 a){a&=0xffffff;
+static u32 rd8(u32 a){a&=0xffffff; if((a&0xfffff1)==0xe8a011||(a&0xfffff1)==0xe8a001){u32 r_=a&0x1f; return r_==0x13?2:r_==0x15?1:0;} /* reloj: siempre diciembre (la galeria de la fase 21 mira el mes) */
  if(a<RAMSZ){if(track)touchR[a]=1;return ram[a];}
  if(a>=0xc00000&&a<0xe00000){ // GVRAM
   int col=crtc[0x28]&3; u32 o=a-0xc00000; u32 w=(o&0x7ffff)>>1; int pg=o>>19; u16 v=gv[w*2]<<8|gv[w*2+1];
@@ -60,7 +60,7 @@ static void wr8(u32 a,u32 v){a&=0xffffff;v&=255;
 static void gw16(u32 a,u16 v){ int col=crtc[0x28]&3; u32 o=a-0xc00000; u32 w=(o&0x7fffe); int pg=o>>19; u16 c=gv[w]<<8|gv[w+1];
   if(col==0){int s=pg*4; c=(c&~(15<<s))|((v&15)<<s);} else if(col==1){ if(pg<2){int s=pg*8; c=(c&~(255<<s))|((v&255)<<s);} } else c=v; gv[w]=c>>8;gv[w+1]=c;}
 unsigned m68k_read_memory_8(unsigned a){ if(track)ac(a,0);return rd8(a);}
-unsigned m68k_read_memory_16(unsigned a){ if(track)ac(a,0);a&=0xffffff; if(a<RAMSZ-1&&track!=1)return ram[a]<<8|ram[a+1]; return rd8(a)<<8|rd8(a+1);}
+unsigned m68k_read_memory_16(unsigned a){ if(track)ac(a,0);a&=0xffffff; if(track==2&&((pcnow>=0x4852e&&pcnow<0x485c2)||pcnow==0x29576)&&!(a>=0x48500&&a<0x48600)&&!(a>=0x29570&&a<0x29580)){u16 v_=rd8(a)<<8|rd8(a+1); blkT[v_&0x7ff]=1;} if(a<RAMSZ-1&&track!=1)return ram[a]<<8|ram[a+1]; return rd8(a)<<8|rd8(a+1);}
 unsigned m68k_read_memory_32(unsigned a){return m68k_read_memory_16(a)<<16|m68k_read_memory_16(a+2);}
 unsigned ppc_(){return m68k_get_reg(0,M68K_REG_PPC);}
 void m68k_write_memory_8(unsigned a,unsigned v){ if(track)ac(a,1);a&=0xffffff; WL(a); if(a>=0xc00000&&a<0xe00000){ if(a&1)gw16(a&~1,v);return;} wr8(a,v);}

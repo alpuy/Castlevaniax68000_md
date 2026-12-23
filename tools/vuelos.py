@@ -29,7 +29,24 @@ def vuela(sec,N=2400,seq='RLULURURDLDRD'):
             for e in s[:1024].reshape(-1,8):
                 if e[7]&3: S[(int(e[4]&15),bytes(s[0x8000+int(e[5])*128:0x8080+int(e[5])*128]))]+=1
     return sec,([(np.frombuffer(k,'>u2').astype('>u2'),n) for k,n in P.most_common()],S,cambian(G))
+def puertas(sec):
+    """lo mismo cruzando las puertas de dentro de la fase (el laboratorio de la 20...); las salas con decorado propio van en salas.py"""
+    sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import salas; x=salas.abre(sec); x.pw(0xd06,sec);x.pw(0xca6,0);x.pw(0xca4,6); G=[]; n=0
+    while x.w(0xca4)!=9 and n<1500: x.run(1); n+=1
+    P=collections.Counter(); S=collections.Counter(); x.pw(0x1974,0x77); x.run(30)
+    def mira(m,i):
+        m.pw(0xcf8,0); m.pw(0x191a,16)
+        if i%8==0 and m.w(0xca4)==9:
+            P[m.arr('io_vc',0x700)[0x200:0x400].tobytes()]+=1; s=m.arr('spr',0x10000)
+            for e in s[:1024].reshape(-1,8):
+                if e[7]&3: S[(int(e[4]&15),bytes(s[0x8000+int(e[5])*128:0x8080+int(e[5])*128]))]+=1
+    salas.viaja(x,sec,2400,mira); return sec,[(np.frombuffer(k,'>u2').astype('>u2'),n) for k,n in P.most_common()],S
 if __name__=='__main__':
-    with Pool() as p: r=dict(p.imap_unordered(vuela,range(24),1))
+    with Pool() as p:
+        r=dict(p.imap_unordered(vuela,range(24),1))
+        for sec,P,S in p.imap_unordered(puertas,[s for s in range(24) if s not in(14,20,21,23)],1):
+            a,b,c=r[sec]; k={q.tobytes() for q,_ in a}; na=sum(n for _,n in a)
+            nu=[(q,n) for q,n in P if q.tobytes() not in k and n>=12]   # paletas nuevas que duran
+            if nu: print('puertas: fase',sec+1,'paletas nuevas',[n for _,n in nu]); r[sec]=(a+[(q,max(n,na//12)) for q,n in nu],b+S,c)
     pickle.dump(r,open(R+'vuelos.pkl','wb'))
     for s in sorted(r): print(s+1,'paletas',[n for _,n in r[s][0]][:8],'cambian',np.nonzero((r[s][2][1]-r[s][2][0]).max(1)>3)[0].tolist(),'sprites',len(r[s][1]),'bancos',sorted({c for c,_ in r[s][1]}))

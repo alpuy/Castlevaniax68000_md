@@ -7,10 +7,14 @@ import conv
 from rec import FN
 R=(__import__('os').environ['DRA_ROOT']+'/'); O=R+'out/'; os.makedirs(O,exist_ok=True)
 START=int(os.environ.get('SEC','0')); TEXT=0x10000; END=D.END
-rec=pickle.load(open(R+'rec.pkl','rb')); cv=pickle.load(open(R+'conv.pkl','rb')); snap=pickle.load(open(R+'boot.pkl','rb'))
+rec=pickle.load(open(R+'rec.pkl','rb'))+pickle.load(open(R+'salas.pkl','rb'))
+E78=0xe78000-0x20000-0x4664a-0x2c72; TORRE=[]   # la torre de la 24 descomprime sus tiles desde VRAM ($e78000), donde esta BLK8_V sin tocar
+for r in rec:
+    TORRE+=[('BLK8_V',k[1]-E78) for k,d in r['lz'] if k[1]>=E78]; r['lz']=[(k,d) for k,d in r['lz'] if k[1]<E78]
+cv=pickle.load(open(R+'conv.pkl','rb')); LOR=[2,5,8,11,14,17,20,23,27,28,30]; snap=pickle.load(open(R+'boot.pkl','rb'))
 img=bytearray(D.img)
 # ---- variables dentro del texto que pasan a RAM
-TV=[(0x2610,0x2800),(0x354c,0x355a),(0x8690,0x8692),(0x909a,0x909c),(0x9142,0x914a),(0x91d0,0x91d4),(0x2a0a2,0x2a0a4),(0x2dfde,0x2dfe2),(0x30d0a,0x30d0e),(0x30d6e,0x30d72),
+TV=[(0x2610,0x2800),(0x354c,0x355a),(0x8690,0x8692),(0x909a,0x909c),(0x9142,0x914a),(0x91d0,0x91d4),(0x2a0a2,0x2a0a4),(0x2dfde,0x2dfe2),(0x30d0a,0x30d0c),(0x30d6e,0x30d72),
  (0x31426,0x31428),(0x333b8,0x333ba),(0x356e2,0x356e8),(0x375ca,0x375e4),(0x380aa,0x380c4),(0x387c2,0x387e4),(0x38e1e,0x38e3c),(0x3a7a6,0x3a7a8),(0x3a7e0,0x3a7e2),(0x3b0d2,0x3b0d4),
  (0x3d5c0,0x3d5c4),(0x3d630,0x3d632),(0x3d83a,0x3d850),(0x463fe,0x46404)]
 tvmap={};tvb=bytearray();a=0xFF4C00
@@ -68,8 +72,9 @@ def binf(sym,b):
 w=lambda a:np.asarray(a).astype('>u2').tobytes()
 binf('T_STAT',snap['stat']); binf('T_ZERO',bytes(4096)); binf('T_TVINIT',tvb)
 bv=bytearray(snap['vars'][:0x2c74]); struct.pack_into('>I',bv,0xcb2,0xFF1C72); binf('T_BOOTV',bv)
-from conv import TRGB as _q
-binf('T_RGB',w(_q[:,1]<<5|_q[:,0]<<1|_q[:,2]<<9)); binf('T_FMAP',bytes(4))
+from conv import TRGBS as _QS,TABSEC as _TS
+_us=sorted(set(_TS)); binf('T_TABS',bytes(_us.index(t) for t in _TS)+b'\0')
+binf('T_RGB',b''.join(w(_QS[t][:,1]<<5|_QS[t][:,0]<<1|_QS[t][:,2]<<9) for t in _us)); binf('T_FMAP',bytes(4))
 fp=conv.FONT; ft=[]
 for i in range(96): ft.append(bytes((int(fp[i][y,x])<<4)|int(fp[i][y,x+1]) for y in range(8) for x in range(0,8,2)) if i<len(fp) else bytes(32))
 binf('T_TV48',snap['tv'][0x48000:0x50000]); binf('T_TV68',snap['tv'][0x68000:0x70000]); assert not np.frombuffer(bytes(snap['spr'][0x8000:0xA000]+snap['spr'][0xA080:0x10000]) if isinstance(snap['spr'],bytes) else np.concatenate([snap['spr'][0x8000:0xA000],snap['spr'][0xA080:0x10000]]).tobytes(),np.uint8).any(); binf('T_PCG0',snap['spr'][0xA000:0xA080])
@@ -115,7 +120,7 @@ for r in rec:
         kk=(0xff if k[0]=='T' else FN.index(k[0]))<<24|k[1]
         if kk in keys: continue
         keys[kk]=1; lz.append(' .long 0x%x,%s,%d'%(kk,'T_ZERO' if conv.ALIAS.get(k,k) in SKIP else asym(k),len(conv.asset(k))))
-assert FN[16]=='BLK8_V' and 0x10000000 not in keys; binf('T_RAW21',conv.fdata('BLK8_V')[:0x8000]); lz.append(' .long 0x10000000,T_RAW21,0x8000') # bloque sin comprimir de la fase 22
+assert FN[16]=='BLK8_V' and 0x10000000 not in keys; binf('T_RAW21',conv.fdata('BLK8_V')[:0x8000]); lz.append(' .long 0x10000000,T_RAW21,0x8000'); lz+=[' .long 0x%x,T_ZERO,%d'%(0x20000000|k[1],len(conv.asset(k))) for k in dict.fromkeys(TORRE)] # bloque sin comprimir de la fase 22
 _map=conv.fdata('MAP'); binf('T_MAPP',_map[0x6056-0x2c72:0x6056-0x2c72+2+0x200]); binf('T_B6P',conv.fdata('BLK6_S')[0xcf58-0x2c72:0xcf58-0x2c72+32])
 lz.append(' .long -1,0,0'); asm+=[' .balign 4\n .global T_LZE,T_MAP,T_SEC']+lz
 ms={}; chk={}; mt0=[]; mt=['T_MAP:']; pad={}
@@ -146,23 +151,36 @@ for q in cv:
 assert len(gid)<65536; binf('T_TLS',b''.join(gid))
 yt=lambda box:w([(-1&0xffff) if y>271 or (not box and 41<y<72) else y+112 if box else y+112|0x8000 if y<=41 else y+112-32 for y in range(1024)])   # bit 15: zona del marcador, solo pasa el objeto del recuadro
 binf('T_YT0',yt(0)); binf('T_YT1',yt(1))
-_lb={q['sec']:q['linb'] for q in cv}; _lb[25]=_lb[2]; binf('T_LNW',b''.join(w([(int(_lb[s][c])<<13)+1152 for c in range(16)]) for s in range(27)))
-_ln={q['sec']:q['lin'] for q in cv}; _ln[25]=_ln[2]; binf('T_ATR',b''.join(w([0x8000|int(_ln[s][h&15])<<13|(h&0xc0)<<5 for h in range(256)]) for s in range(27)))
+_lb={q['sec']:q['linb'] for q in cv}; _lb[25]=_lb[2]; binf('T_LNW',b''.join(w([(int(_lb[s][c])<<13)+1152 for c in range(16)]) for s in range(31)))
+_ln={q['sec']:q['lin'] for q in cv}; _ln[25]=_ln[2]; binf('T_ATR',b''.join(w([0x8000|int(_ln[s][h&15])<<13|(h&0xc0)<<5 for h in range(256)]) for s in range(31)))
 tx=cv[0]['txt']; assert len(tx[0])<=8192; binf('T_TXTT',tx[0]); binf('T_TXTM',w(tx[1])); asm.append(' .global T_TXTN\nT_TXTN: .long %d'%(len(tx[0])//2))
 _c={q['sec']:q['comp'] for q in cv}
 _a=[]   # colores translucidos: posicion*2 en CRAM, origen*2 en la paleta X68, color del fondo; fin con -1
 for _s in(3,4,5):
     q=next(q for q in cv if q['sec']==_s); L_=[x for r,p in q['ag'][0] for x in(p*2,r*2,int(q['ag'][1]))]; assert len(q['ag'][0])<=10,q['ag']; _a+=(L_+[0xffff]*32)[:32]
 binf('T_AGU',w(_a))
-for q in cv: binf('T_LO%d'%q['sec'],q['lorb'].tobytes()) if q['sec']<24 and q['sec']%3==2 else 0
-_al=[' .balign 4\n .global T_ALT\nT_ALT: .long '+','.join('AL%d'%s for s in range(27))]
+for q in cv: binf('T_LO%d'%q['sec'],q['lorb'].tobytes()) if q['sec'] in LOR else 0
+_al=[' .balign 4\n .global T_ALT\nT_ALT: .long '+','.join('AL%d'%s for s in range(31))]
 _aq={q['sec']:q['alt'] for q in cv}; _aq[25]=_aq[2]
-for s in range(27):
+for s in range(31):
     _al.append('AL%d:'%s)
     for _i,(c,k,l) in enumerate(_aq[s]): binf('AT%d_%d'%(s,_i),l.tobytes()) if s!=25 else 0; _al.append(' .long %d,0x%x,AT%d_%d'%(c,k,2 if s==25 else s,_i))
     _al.append(' .long -1')
 asm.append('\n'.join(_al))
-asm.append(' .balign 4\n .global T_LOR\nT_LOR: .long '+','.join('T_LO%d'%s for s in range(2,24,3)))
+_ch=[]
+for _s,_tg in((28,((23,2,0),(12,0,0))),(30,((23,2,0),(12,0,0))),(6,((22,26,31),(14,18,26))),(8,((31,31,31),(24,26,31)))):   # colores de las chispas: los dos rojos mas parecidos de la linea de sprites que mejor los tenga
+    _q=next(q for q in cv if q['sec']==_s); _pl=_q['pal']; _pl=np.array([[int(v)>>6&31,int(v)>>11&31,int(v)>>1&31] for v in (_pl if _pl.max()>255 else _pl.astype(int))]); _b=[]
+    for _l in(0,1):
+        _d2=[[((_pl[r]-np.array(t))**2*np.array([1,2,1])).sum() if i and r>=0 else 1e9 for i,r in enumerate(_q['ref'][_l*16:_l*16+16])] for t in _tg]; _b.append((sum(min(d) for d in _d2),_l,[int(np.argmin(d)) for d in _d2]))
+    _b=min(_b); print('chispas',_s,_b,[_pl[_q['ref'][_b[1]*16+i]] for i in _b[2]]); _ch+=[_b[1]]+[i<<12|i<<8 for i in _b[2]]
+binf('T_CHI',w(_ch))
+_q=next(q for q in cv if q['sec']==29); _rr=next(r for r in rec if r['sec']==29); _sp=_rr['shots'][1]; _d={}; _tb=np.zeros(4096,int)   # salon en llamas (22): todos los caracteres del fondo, fijos en VRAM
+for e in _rr['bgn']:
+    _p=_q['lutb'][e>>8][_sp[0x8000+(e&255)*32:][:32]].astype(np.uint8).tobytes()
+    if any(_p): _tb[e]=_d.setdefault(_p,len(_d))+1|int(_q['linb'][e>>8])<<13
+_lt,_lm=_q['comp']; assert 481+len(_lt)//32<=1408-len(_d),(len(_lt)//32,len(_d)); binf('T_LLT',_lt); asm.append(' .balign 8192'); binf('T_LLM',w(np.tile(_lm.reshape(3,12,16),(1,1,4)))); asm.append(' .global T_LLN\nT_LLN: .long %d'%(len(_lt)//32))
+_n=len(_d); print('salon en llamas: caracteres',_n); _tb=np.where(_tb,_tb+(1408-_n-1),0); binf('T_B29',w(_tb)); binf('T_B29T',b''.join(_d)); asm.append(' .global T_B29N\nT_B29N: .long %d'%_n)
+asm.append(' .balign 4\n .global T_LOR\nT_LOR: .long '+','.join('T_LO%d'%s for s in LOR))
 for _s in(3,4): binf('T_CT%d'%_s,_c[_s][0].ljust(12288,b'\0')); binf('T_CM%d'%_s,w(_c[_s][1]))
 binf('T_LUT',_c[15][0].ljust(2560,b'\0')); binf('T_LUS',b''.join(w([128+_c[15][2][1]-32+y*8,(0xF if y<8 else 0xD)<<8,(1328+y*8+x*(4 if y<8 else 2))|_c[15][1]<<13,128+_c[15][2][0]+x*8]) for y in(0,4,8) for x in(0,4)))
 # jefe de la fase 6 (dragon de huesos): 9 poses de 32x32 tiles que el original guarda en 3 paginas de 16 colores
@@ -187,9 +205,13 @@ for _s,_n in((0,'arbol'),(3,'acido'),(13,'engg'),(13,'engp'),(15,'pue'),(19,'gui
         asm.append(' .balign 32'); binf('X_%s%dt'%(_n,_i),_tl); binf('X_%s%dr'%(_n,_i),w(_r+[0,0])); binf('X_%s%ds'%(_n,_i),b''.join(w([y&0xffff,((sw-1)<<2|(sh_-1))<<8,l<<13|t,x&0xffff]) for x,y,sw,sh_,l,t in _sp))
         _o.append(' .long X_%s%dt,X_%s%dr,X_%s%ds,%d'%(_n,_i,_n,_i,_n,_i,len(_sp)))
     asm.append(' .balign 4\n .global X_%s,X_engb\nX_%s:\n%s'%(_n,_n,'\n'.join(_o))); assert _mx<={'arbol':120,'acido':60,'engg':188,'engp':64,'pue':64,'gui':67}[_n],(_n,_mx)
-s26=st.pop(); st.append(st[3]); st.append(s26)
-_t=pickle.load(open(R+'title.pkl','rb')); binf('T_TIT',_t[0]); asm.append(' .global T_TITE\nT_TITE:'); binf('T_TIM',_t[1]); binf('T_TIP',_t[2])
-_e=pickle.load(open(R+'end.pkl','rb')); binf('T_ENT',_e[0]); asm.append(' .global T_ENTE\nT_ENTE:'); binf('T_ENM',_e[1]); binf('T_ENP',_e[2]); binf('T_ENL',_e[3])
+st.insert(26,st[3])
+_im,_pa,_s0,_s1=pickle.load(open(R+'intro.pkl','rb')); _o=[]
+for _n in('logo','velas','columnas','grupo','altar','rayo','castillo','title','end'): _q=_im[_n]; binf('I_%s_t'%_n,_q[1]); binf('I_%s_m'%_n,_q[2]); binf('I_%s_p'%_n,_q[3]); _o.append(' .long I_%s_t,I_%s_m,I_%s_p,%d'%(_n,_n,_n,_q[0]))
+asm.append(' .balign 4\n .global T_IMG\nT_IMG:\n'+'\n'.join(_o)); binf('T_CAST',b''.join(w([(k-560)*60//55,len(c)]+[v for t,m_ in c for v in(t,m_)]) for k,c in _pa)+w([0xffff]))
+binf('T_SEL',b''.join(w([v for t in q for v in t]) for q in(_s0,_s1)))
+_x=open(R+'files1/DRA.X','rb').read(); _i=_x.find(b'MUSIC STOP')-1; assert _i>0 and _x[_i]==0xf0; binf('T_SND',_x[_i:_i+16*32])
+_e=pickle.load(open(R+'end.pkl','rb')); binf('T_ENL',_e[3])
 binf('T_ENG',b''.join(w([max(0,(k-700)*60//55)]+t) for k,t in _e[4])+w([5300]+[0]*416)); asm.append(' .global T_ENN\nT_ENN: .long %d'%(len(_e[4])))
 asm+=[' .balign 4']+st
 io={0x3b:'io_joy',0x4e:'io_two'}
@@ -227,11 +249,16 @@ def L(a,v): struct.pack_into('>I',img,a,v)
 # lecturas directas del fichero cargado: paletas del mapa, trozo de mapa de la fase 16 y graficos de la 22
 J(0xd1e,'h_dra'); L(0x1099e,SYM['T_MAPP']); L(0x109ce,SYM['T_MAPP']); L(0x109ae,SYM['T_MAPP']+2); L(0x109dc,SYM['T_MAPP']+2); L(0x12696,SYM['T_B6P'])
 W(0x1fe7a,0x4bf9); W(0x1fe80,0x4df9); L(0x1fe88,0x10000+0x3d632); W(0x1fe8c,0x6000,0x28)
+W(0x16370,10,10,10,10,10)   # la galeria de la fase 21 cambia de colores con el mes del reloj del X68000; aqui no hay reloj: siempre invierno
+for a_,o_ in((0xd810,0),(0x1d604,0),(0x1d6de,0),(0x1d6f8,0x400),(0x1d71a,0xc00)): L(a_+2,0xFF9592+o_)   # dibujos que se copian del segundo bufer (19592): direccion propia, para no confundirla con la cola del primero
 for a,h in ((0x3d632,'h_lze'),(0x39ba,'h_3850'),(0x31f4,'h_file'),(0x32ee,'h_save'),(0x239da,'h_map'),(0x3954,'h_3954'),(0x3850,'h_3850'),(0x3890,'h_3890'),(0x38b0,'h_38b0'),(0x38d2,'h_38d2'),(0x4376a,'h_clr2'),(0x43788,'h_clr0'),(0x437a6,'h_clr1'),
-            (0x43694,'h_txt0'),(0x436d8,'h_txt4'),(0x2548,'h_char'),(0x25608,'h_build'),(0x224c,'h_rts'),(0x2860e,'h_cell'),(0x2852e,'h_blk'),(0x28ea2,'h_bgm'),(0x23b84,'h_clm7'),(0x23b8c,'h_clm5')): J(a,h)
+            (0x43694,'h_txt0'),(0x436d8,'h_txt4'),(0x2548,'h_char'),(0x25608,'h_build'),(0x224c,'h_rts'),(0x1e6cc,'h_rts'),(0x2860e,'h_cell'),(0x2852e,'h_blk'),(0x28ea2,'h_bgm'),(0x23b84,'h_clm7'),(0x23b8c,'h_clm5')): J(a,h)
 for a in(0x3e808,0x3e86e,0x3eb88,0x3ec22,0x3ec88): W(a,0x4e75)
-W(0x1a8dc,0x602c); W(0x1a910,0x4e75); W(0x1a6d8,0x604a)   # gotas de la fuente (fase 7): puntos sueltos en la GVRAM, con una lista de 16 KB que pisaba la RAM del motor y colgaba el juego
-W(0x6018,0x4e75); W(0x6056,0x4e75)   # nieve del jefe de la fase 9: lo mismo
+W(0x1a8dc,0x602c); W(0x1a910,0x33fc,3,0xff,0x2d34,0x4e75); W(0x1a6d8,0x604a)   # gotas de la fuente (fase 7): puntos sueltos en la GVRAM, con una lista de 16 KB que pisaba la RAM del motor y colgaba el juego; ahora sprites (c_xobj)
+J(0x6018,'h_nieve'); W(0x6056,0x4e75)   # nieve de la jefa de la fase 9: lo mismo
+J(0x175fe,'h_sala'); J(0x146ce,'h_fin1'); J(0x14746,'h_fin2'); J(0x14b6c,'h_fin3')   # puertas
+J(0x130,'h_lat','jsr'); W(0x136,0x4e71)   # latido del bucle principal
+W(0xdfa0,0x33fc,3,0xff,0x2d34,0x6000,0x56)   # chispas de la Muerte y de Dracula: las pintaba punto a punto en la GVRAM (puerto del VDP en la consola); ahora son sprites (c_xobj)
 W(0x1a260,0x4e75)   # acido de la fase 4: lo dibujaba punto a punto en la GVRAM; ahora son sprites (c_xobj). Escribia fuera del cartucho y bloqueaba el juego
 for a in(0x2822c,0x28352): J(a,'h_xl1','jsr'); W(a+6,0x4e71,0x4e71)
 for a,h in((0x25722,'h_colA'),(0x257ae,'h_colA'),(0x25954,'h_colB'),(0x259b8,'h_colB')): J(a,h,'jsr'); W(a+6,0x4e71)
