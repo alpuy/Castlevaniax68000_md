@@ -13,7 +13,7 @@ py(){ python3 -I tools/$1.py "${@:2}" >out/$1.log 2>&1 || { echo "fallo en $1, v
 echo "[2/6] compilar el emulador de apoyo"
 make -s -C emu/Musashi m68kmake; (cd emu/Musashi && ./m68kmake >/dev/null)
 (cd emu && gcc -O2 -w -shared -fPIC -o x68.so x68.c Musashi/m68kcpu.c Musashi/m68kops.c Musashi/m68kdasm.c Musashi/softfloat/softfloat.c -lm)
-echo "[3/6] capturar datos del original"; py boot; py rec & a=$!; py title & b=$!; py fin & c=$!; wait $a; wait $b; wait $c
+echo "[3/6] capturar datos del original"; py boot; py rec & a=$!; py title & b=$!; py fin & c=$!; wait $a; wait $b; wait $c; py extra & a=$!; py vuelos & b=$!; wait $a; wait $b
 echo "[4/6] convertir graficos"; py conv & a=$!; py ending & b=$!; py tw; wait $a; wait $b
 echo "[5/6] sonido"; z80asm md/z80.asm -o snd/z80.bin; py kd; py kmap
 echo "[6/6] montar la ROM"; py build_md; cp out/dracula_md.bin akumajou_md.bin; rm -f fin.pkl

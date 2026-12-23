@@ -86,7 +86,7 @@ h_post: addq.w #1,0xFF0CAA
  jsr c_tick
  tst.w pend
  beq.s 1f
- clr.w pend          | el tick se paso de un cuadro: el siguiente empieza ya
+ subq.w #1,pend      | el tick se paso de un cuadro: el siguiente empieza ya (se recuperan hasta 2)
  bsr readpad
  addq.l #4,%sp
  .global h_next
@@ -197,8 +197,9 @@ palhalf: movem.l %d2/%a2-%a3,-(%sp)
 1: move.w (%a0)+,%d0
  bmi.s 2f
  move.w (%a1,%d0.w),%d0
- andi.w #0xFFFE,%d0
- move.w (%a2,%d0.l),(%a3)
+ lsr.w #1,%d0
+ andi.w #0x7FFE,%d0
+ move.w (%a2,%d0.w),(%a3)
  dbra %d1,1b
  movem.l (%sp)+,%d2/%a2-%a3
  rts
@@ -341,6 +342,8 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  or.w %d0,%d4
  tst.w fold
  bne hc_fold
+ cmpi.w #13,cursec
+ beq hc_duo
  tst.w cursec
  bne.s 3f
  move.w %d4,%d1
@@ -392,7 +395,7 @@ hc_cel:
  andi.w #0x7FF,%d3
  bne.s 2f
  moveq #0,%d5
- bra.s 5f
+ bra.w 5f
 2: add.w %d3,%d3
  move.w (%a1,%d3.w),%d5
  bne.s 4f
@@ -406,10 +409,11 @@ hc_cel:
  lea 0xFFD800,%a4
  move.w (%a4,%d1.w),%d5
  move.w %d5,(%a1,%d3.w)
+ move.l tilep,%a4         | indice local -> tile global (los repetidos entre fases se comparten)
  moveq #0,%d1
- move.w %d3,%d1
- lsl.l #4,%d1
- move.l tilep,%a4
+ move.w (%a4,%d3.w),%d1
+ lsl.l #5,%d1
+ lea T_TLS,%a4
  adda.l %d1,%a4
  moveq #0,%d1
  move.w %d5,%d1
@@ -447,6 +451,302 @@ hc_cel:
  move.w %d6,%sr
 9: movem.l (%sp)+,%d2-%d6/%a0-%a2
  rts
+| fase 14: las dos paginas en el plano B (la 1 se ve donde la 0 esta vacia) porque la maquinaria (BG) ocupa el A.
+| Lo escrito en cada pagina se guarda en las filas 32-63 de las copias (A: pagina 0, B: pagina 1)
+hc_duo: btst #12,%d2
+ bne 9b
+ lea 0xFF9000,%a0
+ move.w %d2,%d1
+ andi.w #0xFFF,%d1
+ adda.w %d1,%a0
+ move.l %a5,%d1
+ btst #19,%d1
+ beq.s 1f
+ move.w %d4,0x2000(%a0)
+ move.w (%a0),%d1
+ andi.w #0x7FF,%d1
+ bne 9b
+ bra hc_cel
+1: move.w %d4,(%a0)
+ move.w %d4,%d1
+ andi.w #0x7FF,%d1
+ bne hc_cel
+ move.w 0x2000(%a0),%d4
+ bra hc_cel
+
+| --- fold4(s, m, fx, fila, dx, dj, mitad, vb): bloque de 4x4 celdas de la capa fundida (fases 1 y 3). Lo mismo que foldblk (eng.c)
+ .equ FS,44+4
+ .equ FM,FS+4
+ .equ FFX,FM+4+2
+ .equ FROW,FM+8
+ .equ FDX,FROW+4+2
+ .equ FDJ,FROW+8+2
+ .equ FHALF,FROW+12+2
+ .equ FVB,FROW+16
+ .global fold4
+fold4: movem.l %d2-%d7/%a2-%a6,-(%sp)
+ move.l FS(%sp),%a0
+ move.l FM(%sp),%a1
+ move.w FFX(%sp),%d6
+ move.w foldbw,%d5
+ move.l FVB(%sp),%d4
+ moveq #0,%d0
+ move.w cursec,%d0
+ lsl.w #5,%d0
+ lea T_LNW,%a6
+ adda.w %d0,%a6
+ move.w FROW+2(%sp),FROW(%sp)
+ tst.w FHALF(%sp)
+ bne fb2
+fb1:
+ lea 0xFF4300,%a2
+ lea 0xFF4800,%a3
+ lea 0xFF4A00,%a4
+ lea 0xFF3C00,%a5
+ moveq #3,%d7
+fr1: swap %d7
+ move.w #3,%d7
+ move.w %sr,-(%sp)
+ ori.w #0x700,%sr
+fc1: move.w (%a1),%d0
+ adda.w FDX+2(%sp),%a1
+ eor.w %d6,%d0
+ cmp.w 4096(%a0),%d0
+ beq fs1
+ move.w %d0,%d1
+ andi.w #0xFFF,%d1
+ cmp.w %d5,%d1
+ beq fv1
+ move.w %d1,%d3
+ lsr.w #2,%d3
+ andi.w #0xFF,%d3
+ moveq #0,%d2
+ move.b (%a2,%d3.w),%d2
+ beq fm1
+1: move.w %d2,%d3
+ add.w %d3,%d3
+ cmp.w (%a3,%d3.w),%d1
+ beq.s 1f
+ move.b (%a5,%d2.w),%d2
+ bne.s 1b
+ bra fm1
+1: move.w %d0,4096(%a0)
+fd1: move.w (%a0),%d3
+ beq.s 2f
+ btst #13,%d3
+ beq fs1
+2: move.w %d0,%d1
+ andi.w #0xCF00,%d1
+ ori.w #0x2000,%d1
+ or.b %d2,%d1
+ cmp.w %d1,%d3
+ beq fs1
+ move.w %d1,(%a0)
+ add.w %d2,%d2
+ tst.w (%a4,%d2.w)
+ bne.s 2f
+ addq.w #1,chlive
+2: addq.w #1,(%a4,%d2.w)
+ andi.w #0xFF,%d3
+ beq.s 2f
+ add.w %d3,%d3
+ subq.w #1,(%a4,%d3.w)
+ bne.s 2f
+ subq.w #1,chlive
+2: move.w %d0,%d3
+ lsr.w #7,%d3
+ andi.w #0x1E,%d3
+ lsr.w #1,%d2
+ add.w (%a6,%d3.w),%d2
+ andi.w #0xC000,%d0
+ lsr.w #3,%d0
+ or.w %d0,%d2
+ move.l %d4,0xC00004
+ move.w %d2,0xC00000
+ bra fs1
+fv1: tst.w 4096(%a0)
+ beq fs1
+ clr.w 4096(%a0)
+ move.w 12288(%a0),%d0
+ beq.s fe1
+ move.w %d0,%d1
+ andi.w #0xFFF,%d1
+ move.w %d1,%d3
+ lsr.w #2,%d3
+ andi.w #0xFF,%d3
+ moveq #0,%d2
+ move.b (%a2,%d3.w),%d2
+ beq.s fg1
+1: move.w %d2,%d3
+ add.w %d3,%d3
+ cmp.w (%a3,%d3.w),%d1
+ beq fd1
+ move.b (%a5,%d2.w),%d2
+ bne.s 1b
+fg1: tst.w (%a0)
+ beq.s 1f
+ btst #5,(%a0)
+ beq.s fs1
+1: movem.l %a0-%a1,-(%sp)
+ move.l %d0,-(%sp)
+ move.l %a0,-(%sp)
+ jsr foldl
+ addq.l #8,%sp
+ movem.l (%sp)+,%a0-%a1
+ bra.s fs1
+fe1: move.w (%a0),%d3
+ beq.s fs1
+ btst #13,%d3
+ beq.s fs1
+ clr.w (%a0)
+ andi.w #0xFF,%d3
+ beq.s 2f
+ add.w %d3,%d3
+ subq.w #1,(%a4,%d3.w)
+ bne.s 2f
+ subq.w #1,chlive
+2: move.l %d4,0xC00004
+ move.w #480,0xC00000
+fs1: addq.l #2,%a0
+ addi.l #0x20000,%d4
+ dbra %d7,fc1
+ move.w (%sp)+,%sr
+ lea 120(%a0),%a0
+ addi.l #0x800000-0x80000,%d4
+ adda.w FDJ(%sp),%a1
+ addi.l #0x10000,FROW(%sp)
+ btst #5,FROW+1(%sp)
+ beq.s 1f
+ bclr #5,FROW+1(%sp)
+ lea -4096(%a0),%a0
+ subi.l #0x10000000,%d4
+1: swap %d7
+ dbra %d7,fr1
+ movem.l (%sp)+,%d2-%d7/%a2-%a6
+ rts
+fm1: movem.l %a0-%a1,-(%sp)      | no esta en la cache: lo hace la version en C
+ move.w %d0,-(%sp)
+ clr.w -(%sp)
+ pea 0
+ move.l %a0,-(%sp)
+ jsr foldm
+ lea 12(%sp),%sp
+ movem.l (%sp)+,%a0-%a1
+ move.w foldbw,%d5
+ bra fs1
+fb2:
+ lea 0xFF4300,%a2
+ lea 0xFF4800,%a3
+ lea 0xFF4A00,%a4
+ lea 0xFF3C00,%a5
+ moveq #3,%d7
+fr2: swap %d7
+ move.w #3,%d7
+ move.w %sr,-(%sp)
+ ori.w #0x700,%sr
+fc2: move.w (%a1),%d0
+ adda.w FDX+2(%sp),%a1
+ eor.w %d6,%d0
+ cmp.w 12288(%a0),%d0
+ beq fs2
+ move.w %d0,%d1
+ andi.w #0xFFF,%d1
+ cmp.w %d5,%d1
+ beq fv2
+ move.w %d1,%d3
+ lsr.w #2,%d3
+ andi.w #0xFF,%d3
+ moveq #0,%d2
+ move.b (%a2,%d3.w),%d2
+ beq fm2
+1: move.w %d2,%d3
+ add.w %d3,%d3
+ cmp.w (%a3,%d3.w),%d1
+ beq.s 1f
+ move.b (%a5,%d2.w),%d2
+ bne.s 1b
+ bra fm2
+1: move.w %d0,12288(%a0)
+ tst.w 4096(%a0)
+ bne fs2
+fd2: move.w (%a0),%d3
+ beq.s 2f
+ btst #13,%d3
+ beq fs2
+2: move.w %d0,%d1
+ andi.w #0xCF00,%d1
+ ori.w #0x2000,%d1
+ or.b %d2,%d1
+ cmp.w %d1,%d3
+ beq fs2
+ move.w %d1,(%a0)
+ add.w %d2,%d2
+ tst.w (%a4,%d2.w)
+ bne.s 2f
+ addq.w #1,chlive
+2: addq.w #1,(%a4,%d2.w)
+ andi.w #0xFF,%d3
+ beq.s 2f
+ add.w %d3,%d3
+ subq.w #1,(%a4,%d3.w)
+ bne.s 2f
+ subq.w #1,chlive
+2: move.w %d0,%d3
+ lsr.w #7,%d3
+ andi.w #0x1E,%d3
+ lsr.w #1,%d2
+ add.w (%a6,%d3.w),%d2
+ andi.w #0xC000,%d0
+ lsr.w #3,%d0
+ or.w %d0,%d2
+ move.l %d4,0xC00004
+ move.w %d2,0xC00000
+ bra fs2
+fv2: tst.w 12288(%a0)
+ beq fs2
+ clr.w 12288(%a0)
+ tst.w 4096(%a0)
+ bne.s fs2
+fe2: move.w (%a0),%d3
+ beq.s fs2
+ btst #13,%d3
+ beq.s fs2
+ clr.w (%a0)
+ andi.w #0xFF,%d3
+ beq.s 2f
+ add.w %d3,%d3
+ subq.w #1,(%a4,%d3.w)
+ bne.s 2f
+ subq.w #1,chlive
+2: move.l %d4,0xC00004
+ move.w #480,0xC00000
+fs2: addq.l #2,%a0
+ addi.l #0x20000,%d4
+ dbra %d7,fc2
+ move.w (%sp)+,%sr
+ lea 120(%a0),%a0
+ addi.l #0x800000-0x80000,%d4
+ adda.w FDJ(%sp),%a1
+ addi.l #0x10000,FROW(%sp)
+ btst #5,FROW+1(%sp)
+ beq.s 1f
+ bclr #5,FROW+1(%sp)
+ lea -4096(%a0),%a0
+ subi.l #0x10000000,%d4
+1: swap %d7
+ dbra %d7,fr2
+ movem.l (%sp)+,%d2-%d7/%a2-%a6
+ rts
+fm2: movem.l %a0-%a1,-(%sp)      | no esta en la cache: lo hace la version en C
+ move.w %d0,-(%sp)
+ clr.w -(%sp)
+ pea 32
+ move.l %a0,-(%sp)
+ jsr foldm
+ lea 12(%sp),%sp
+ movem.l (%sp)+,%a0-%a1
+ move.w foldbw,%d5
+ bra fs2
 hc_fold: move.w %d4,%d1  | capa fundida: donde no hay escalera se ve el BG
  andi.w #0x7FF,%d1
  bne hc_cel
@@ -610,7 +910,10 @@ v_blank: movem.l %d0-%d7/%a0-%a6,-(%sp)
  movem.l (%sp)+,%d0-%d7/%a0-%a6
  jmp TEXT+0x1814
 1: addq.w #1,lagcnt
- move.w #1,pend
+ cmpi.w #2,pend
+ bcc.s 2f
+ addq.w #1,pend
+2:
  movem.l (%sp)+,%d0-%d7/%a0-%a6
  movem.l %d0/%a0-%a1,-(%sp)
  jmp TEXT+0x17dc
@@ -647,8 +950,9 @@ palagua: movem.l %d2-%d4/%a2-%a3,-(%sp)
  move.w (%a0)+,%d0
  bmi.s 2f
  move.w (%a1,%d0.w),%d0
- andi.w #0xFFFE,%d0
- move.w (%a2,%d0.l),%d2
+ lsr.w #1,%d0
+ andi.w #0x7FFE,%d0
+ move.w (%a2,%d0.w),%d2
 2: move.w %d2,(%a3)+
  add.w %d3,%d2
  lsr.w #1,%d2
@@ -1038,6 +1342,10 @@ t_err: move.w #0x2700,%sr
  BV fold,0xFF2DD0
  BV foldbw,0xFF2DD2
  BV fqh,0xFF2DD4
+ BV tmp2,0xFF2DD8
+ BV xclr,0xFF2DDC
+ BV vant,0xFF2DDE
+ BV mezn,0xFF2DE4
  BV fqt,0xFF2DD6
  BV dra,0xFF2F00
  BV PN,0xFF2E00

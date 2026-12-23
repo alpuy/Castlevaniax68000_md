@@ -135,7 +135,7 @@ static u32 rgb(u16 c){int g=c>>11,r=c>>6&31,b=c>>1&31,i=c&1; r=r*2+i;g=g*2+i;b=b
 #define CR(n) (crtc[(n)*2]<<8|crtc[(n)*2+1])
 int layers=0xff, nospr=0;
 unsigned short lnt[256][20]; /* por linea: scroll X/Y de texto y paleta 0 */
-static void rline(int y){ lnt[y&255][0]=CR(10);lnt[y&255][1]=CR(11); for(int i=0;i<16;i++)lnt[y&255][2+i]=VC16(0x200+i*2); u32*o=fb+y*256; int r0=io_vc[0x401]&3,r1=VC16(0x500),r2=VC16(0x600)&(layers|0xff00);
+static void rline(int y){ lnt[y&255][0]=CR(10);lnt[y&255][1]=CR(11); lnt[y&255][18]=SP16(0x808); for(int i=0;i<16;i++)lnt[y&255][2+i]=VC16(0x200+i*2); u32*o=fb+y*256; int r0=io_vc[0x401]&3,r1=VC16(0x500),r2=VC16(0x600)&(layers|0xff00);
  u16 gs[256];u8 gt[256];memset(gt,0,256); static u8 sl[256];
  int col=r0;
  if(r2&15||(r2&16)){
