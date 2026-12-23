@@ -1,0 +1,26 @@
+/* Mapa de RAM del motor (ff0000 = variables originales B_00000..B_02c71) */
+#define RB 0xFF0000
+#define SH_CRTC 0xFF2C80
+#define SH_SPC  0xFF2CC0
+#define SH_VC   0xFF2D00
+#define SH_DUM  0xFF2D40
+#define SH_PAL  0xFF3000
+#define A_TVCHK 0xFF3800
+#define A_PCGSRC 0xFF3400
+#define A_SLOTPAL 0xFF3D00
+#define A_SLOTCACHE 0xFF3E00
+#define A_COWNER 0xFF3F00
+#define A_CAGE 0xFF3F80
+#define A_SAT 0xFF4100
+#define A_OVL 0xFF4400
+#define TMPB 0xFF5592
+#define A_SHN 0xFF8000
+#define A_SLOTMAP 0xFFC000
+#define A_REF 0xFFD000
+#define A_FREE 0xFFD800
+#define A_PBUF 0xFFE000
+#define NCACHE 96
+#define NPBUF 24
+#define BGBASE 480
+#define NSLOT 928
+#define FONTB 384

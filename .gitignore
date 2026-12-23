@@ -1,0 +1,25 @@
+# datos del juego y resultados: no se suben
+*.dim
+*.zip
+*.bin
+*.pkl
+*.lst
+*.so
+*.o
+*.elf
+__pycache__/
+/files/
+/files1/
+/disco1/
+/disco2/
+/out/
+/png/
+/snd/
+/md/data.s
+/md/head.s
+/md/start.s
+/md/snd.s
+/md/md.ld
+/md/engs.inc
+/emu/Musashi/m68kmake
+/emu/Musashi/m68kops.*

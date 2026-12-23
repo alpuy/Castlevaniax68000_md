@@ -1,0 +1,167 @@
+"""Construye la ROM de Mega Drive a partir de los datos extraidos de los dos discos."""
+import sys,struct,pickle,re,os,subprocess
+sys.path.insert(0,(__import__('os').environ['DRA_ROOT']+'/tools'))
+import numpy as np, dradis as D
+from cand import cands,I
+import conv
+from rec import FN
+R=(__import__('os').environ['DRA_ROOT']+'/'); O=R+'out/'; os.makedirs(O,exist_ok=True)
+START=int(os.environ.get('SEC','0')); TEXT=0x10000; END=D.END
+rec=pickle.load(open(R+'rec.pkl','rb')); cv=pickle.load(open(R+'conv.pkl','rb')); snap=pickle.load(open(R+'boot.pkl','rb'))
+img=bytearray(D.img)
+# ---- variables dentro del texto que pasan a RAM
+TV=[(0x2610,0x2800),(0x354c,0x355a),(0x8690,0x8692),(0x909a,0x909c),(0x9142,0x914a),(0x91d0,0x91d4),(0x2a0a2,0x2a0a4),(0x2dfde,0x2dfe2),(0x30d0a,0x30d0e),(0x30d6e,0x30d72),
+ (0x31426,0x31428),(0x333b8,0x333ba),(0x356e2,0x356e8),(0x375ca,0x375e4),(0x380aa,0x380c4),(0x387c2,0x387e4),(0x38e1e,0x38e3c),(0x3a7a6,0x3a7a8),(0x3a7e0,0x3a7e2),(0x3b0d2,0x3b0d4),
+ (0x3d5c0,0x3d5c4),(0x3d630,0x3d632),(0x3d83a,0x3d850),(0x463fe,0x46404)]
+tvmap={};tvb=bytearray();a=0xFF4C00
+for lo,hi in TV:
+    tvmap[(lo,hi)]=a; tvb+=(b'\1'+snap['text'][lo+1:hi] if lo==0x354c else snap['text'][lo:hi]); a+=hi-lo
+    for q in D.relv:
+        if lo<=q<hi: v=struct.unpack('>I',snap['text'][q:q+4])[0]-0x20000; print('puntero en var',hex(q),hex(v)); struct.pack_into('>I',tvb,len(tvb)-(hi-q),tvmap[(lo,hi)]+4)
+assert a<0xFF5000
+STAT=None
+def reloc(v,site):
+    if v>>24: return v&0xff000000|reloc(v&0xffffff,site)&0xffffff
+    if v<END:
+        for (lo,hi),b in tvmap.items():
+            if lo<=v<hi: return b+v-lo
+        return TEXT+v
+    o=v-END
+    if o<0x2c72: return 0xFF0000+o
+    if 0x15000<=o<0x16000: return 0xFF5000+o-0x15000
+    if 0x19592<=o<0x1ad90: return 0xFF6592+o-0x19592
+    if 0x25d92<=o<0x42f24: return SYM['T_STAT']+o-0x25d92
+    return 0x700000+(o&0x7ffff)
+SH=dict(crtc=0xFF2C80,spc=0xFF2CC0,vc=0xFF2D00,dum=0xFF2D40,pal=0xFF3000)
+def hw(v):
+    if 0xc00000<=v<0xe80000: return v-0x800000
+    if 0xe80000<=v<0xe80030: return SH['crtc']+v-0xe80000
+    if 0xe82000<=v<0xe82400: return SH['pal']+v-0xe82000
+    if 0xe82400<=v<0xe82402: return SH['vc']+v-0xe82400
+    if 0xe82500<=v<0xe82502: return SH['vc']+0x10+v-0xe82500
+    if 0xe82600<=v<0xe82602: return SH['vc']+0x20+v-0xe82600
+    if 0xeb0800<=v<0xeb0812: return SH['spc']+v-0xeb0800
+    if 0xeb0000<=v<0xec0000: return v-0x800000
+    return SH['dum']+(v&0x3f)
+XIMM=re.compile(r'\$(473f[48]\.l|47f96\.l|8\(a0\)|4\(a0\))$')
+def patchhw():
+    n=0
+    for i,v,ok,t in cands():
+        tab=(0xb60e<=i<0xb6a0 and 0xe38000<=v<0xe39800) or (0xb6c0<=i<0xb950 and 0xc00000<=v<0xc40000 and v&0x3f==1) or (0x4432a<=i<0x444b4 and (i-0x4432a)%12 in(0,4))
+        if not tab:
+            if not ok: continue
+            if t.startswith('??') and 'ori.' in t: continue
+            if i in(0xdec4,0xdf94,0x32eca,0x34434): continue
+            if '#$%x'%v in t and XIMM.search(t): continue
+        struct.pack_into('>I',img,i,0x680000 if i==0x23b86 else hw(v)); n+=1
+        # esperas de sincronismo -> estado del VDP
+        if v==0xe88001 and struct.unpack_from('>H',img,i-4)[0]==0x0839:
+            b=img[i-1]; 
+            if b in(4,7): img[i-1]=3 if b==4 else 2; struct.pack_into('>I',img,i,0xC00005)
+    return n
+# ---- datos
+asm=[];blob={};nblob=0
+def binf(sym,b):
+    b=bytes(b); b+=bytes(-len(b)%4)
+    if b in blob: asm.append(' .global %s\n .equ %s,%s'%(sym,sym,blob[b])); return
+    blob[b]=sym; f=O+'d_%s.bin'%sym; open(f,'wb').write(b); asm.append(' .balign 4\n .global %s\n%s: .incbin "%s"'%(sym,sym,f))
+w=lambda a:np.asarray(a).astype('>u2').tobytes()
+binf('T_STAT',snap['stat']); binf('T_ZERO',bytes(4096)); binf('T_TVINIT',tvb)
+bv=bytearray(snap['vars'][:0x2c74]); struct.pack_into('>I',bv,0xcb2,0xFF1C72); binf('T_BOOTV',bv)
+wv=np.arange(32768)*2; q3=lambda v:np.minimum(7,(v*7+18)//31)
+binf('T_RGB',w(q3(wv>>11&31)<<5|q3(wv>>6&31)<<1|q3(wv>>1&31)<<9)); binf('T_FMAP',bytes(4))
+fp=conv.FONT; ft=[]
+for i in range(96): ft.append(bytes((int(fp[i][y,x])<<4)|int(fp[i][y,x+1]) for y in range(8) for x in range(0,8,2)) if i<len(fp) else bytes(32))
+binf('T_TV48',snap['tv'][0x48000:0x50000]); binf('T_TV68',snap['tv'][0x68000:0x70000]); binf('T_PCG0',snap['spr'][0x8000:0x10000])
+binf('T_FONT',b''.join(ft))
+dst={}
+for r in rec:
+    for k,d in r['lz']: dst.setdefault(conv.ALIAS.get(k,k),set()).add(d)
+# los juegos de tiles de fondo ya van convertidos: no hacen falta en crudo
+SKIP={k for k,d in dst.items() if all(0xe10000<=x<0xe3c000 for x in d)}
+keys={};lz=['T_LZE:'];an={}
+def asym(k):
+    k=conv.ALIAS.get(k,k)
+    if k not in an: an[k]='A_%d'%len(an); binf(an[k],conv.asset(k))
+    return an[k]
+for r in rec:
+    for k,d in r['lz']:
+        kk=(0xff if k[0]=='T' else FN.index(k[0]))<<24|k[1]
+        if kk in keys: continue
+        keys[kk]=1; lz.append(' .long 0x%x,%s,%d'%(kk,'T_ZERO' if conv.ALIAS.get(k,k) in SKIP else asym(k),len(conv.asset(k))))
+assert FN[16]=='BLK8_V' and 0x10000000 not in keys; binf('T_RAW21',conv.fdata('BLK8_V')[:0x8000]); lz.append(' .long 0x10000000,T_RAW21,0x8000') # bloque sin comprimir de la fase 22
+_map=conv.fdata('MAP'); binf('T_MAPP',_map[0x6056-0x2c72:0x6056-0x2c72+2+0x200]); binf('T_B6P',conv.fdata('BLK6_S')[0xcf58-0x2c72:0xcf58-0x2c72+32])
+lz.append(' .long -1,0,0'); asm+=[' .balign 4\n .global T_LZE,T_MAP,T_SEC']+lz
+ms={}; mt=['T_MAP:']
+for q in cv:
+    for k,o in q['mout'].items():
+        if k in ms: continue
+        ms[k]='M_%d'%len(ms); binf(ms[k],w(o)); k5,o5,k4,o4,nb=k; mt.append(' .long %s+%d,%s+%d,%d,%s'%(asym(k5),o5,asym(k4),o4,nb,ms[k]))
+asm+=[' .balign 4']+mt+[' .long 0,0,0,0']; st=['T_SEC:']
+for q in cv:
+    s=q['sec']; binf('S%d_tab'%s,w(q['tab'])); binf('S%d_til'%s,q['tiles']); binf('S%d_ref'%s,w(np.where(q['ref']<0,-1,q['ref']*2))); binf('S%d_lut'%s,q['lut'].tobytes()); binf('S%d_lin'%s,q['lin'].tobytes()); binf('S%d_lutb'%s,q['lutb'].tobytes()); binf('S%d_linb'%s,q['linb'].tobytes())
+    st.append(' .long '+','.join('S%d_%s'%(s,x) for x in('tab','til','ref','lut','lin','lutb','linb'))+',0')
+tx=cv[0]['txt']; assert len(tx[0])<=8192; binf('T_TXTT',tx[0]); binf('T_TXTM',w(tx[1])); asm.append(' .global T_TXTN\nT_TXTN: .long %d'%(len(tx[0])//2))
+s26=st.pop(); st.append(st[2]); st.append(s26)
+_t=pickle.load(open(R+'title.pkl','rb')); binf('T_TIT',_t[0]); asm.append(' .global T_TITE\nT_TITE:'); binf('T_TIM',_t[1]); binf('T_TIP',_t[2])
+_e=pickle.load(open(R+'end.pkl','rb')); binf('T_ENT',_e[0]); asm.append(' .global T_ENTE\nT_ENTE:'); binf('T_ENM',_e[1]); binf('T_ENP',_e[2]); binf('T_ENL',_e[3])
+binf('T_ENG',b''.join(w([max(0,(k-700)*60//55)]+t) for k,t in _e[4])+w([5300]+[0]*416)); asm.append(' .global T_ENN\nT_ENN: .long %d'%(len(_e[4])))
+asm+=[' .balign 4']+st
+io={0x3b:'io_joy',0x4e:'io_two'}
+vec=['0x1000000','_start']+['t_err']*62
+vec[11]='t_line_f'; vec[30]='v_blank'; vec[28]='v_rte'; vec[26]='v_rte'
+for t,h in enumerate(['t_snd','t_zero','t_zero','t_snd3','t_zero','t_or','t_and','t_mov','t_8','t_9']): vec[32+t]=h
+hdr='''SEGA MEGA DRIVE (C)HOMEB 2026.DEC'''
+head=[' .section .vec,"ax"',' .include "engs.inc"',' .long '+','.join(vec)]
+head+=[' .ascii "SEGA MEGA DRIVE "',' .ascii "(C)PORT 2026.DEC"',' .ascii "%-48s"'%'AKUMAJOU DRACULA X68K-MD',' .ascii "%-48s"'%'AKUMAJOU DRACULA X68K-MD',' .ascii "GM 00000000-00"',' .word 0',' .ascii "J               "',' .long 0,0x3FFFFF,0xFF0000,0xFFFFFF',' .byte 0x52,0x41,0xF8,0x20',' .long 0x200001,0x2001FF',' .ascii "%-52s"'%'',' .ascii "JUE             "',' .org 0x400',' .long '+','.join(io.get(i,'io_ret0') for i in range(256))]
+open(R+'md/head.s','w').write('\n'.join(head)+'\n'); open(R+'md/data.s','w').write(' .section .data2,"a"\n'+'\n'.join(asm)+'\n')
+open(R+'md/engs.inc','w').write(''.join(l.replace('#define ',' .equ ').replace(' ',' ',1).rstrip()+'\n' if 0 else ' .equ %s,%s\n'%tuple(l.split()[1:3]) for l in open(R+'md/eng.h') if l.startswith('#define'))+' .equ TEXT,0x10000\n .equ TVLEN,%d\n .global startsec\n'%len(tvb))
+open(R+'md/start.s','w').write(' .text\n .global startsec\nstartsec: .word %d\n'%START)
+open(R+'md/md.ld','w').write('SECTIONS{ .vec 0:{*(.vec)} .text 0x800:{*(.text*) *(.rodata*)} .dra 0x10000:{ . += 0x%x; } .data2 ALIGN(16):{*(.data2)} }\n ASSERT(SIZEOF(.text)<0xF800,"motor grande")\n'%((END+15)&~15))
+def sh(c): 
+    r=subprocess.run(c,shell=True,cwd=R+'md',capture_output=True,text=True)
+    if r.returncode or r.stderr.strip(): print(r.stderr[-3000:]); 
+    if r.returncode: sys.exit(1)
+    return r.stdout
+P='m68k-linux-gnu-'
+sh(f'{P}gcc -m68000 -O2 -ffreestanding -fno-pic -fno-builtin -fomit-frame-pointer -fno-tree-loop-distribute-patterns -Wall -Wno-array-bounds -c eng.c -o eng.o')
+import snd; snd.gen()
+sh(f'{P}gcc -m68000 -O2 -ffreestanding -fno-pic -fno-builtin -fomit-frame-pointer -fno-store-merging -Wall -Wno-array-bounds -c sndc.c -o sndc.o')
+for f in('eng','head','data','start','snd'): sh(f'{P}as -m68000 --register-prefix-optional {f}.s -o {f}_s.o')
+sh(f'{P}ld -T md.ld -o eng.elf head_s.o start_s.o eng_s.o eng.o sndc.o data_s.o snd_s.o `{P}gcc -m68000 -print-libgcc-file-name`')
+sh(f'{P}objcopy -O binary eng.elf eng.bin')
+SYM={l.split()[2]:int(l.split()[0],16) for l in sh(f'{P}nm eng.elf').splitlines()}
+rom=bytearray(open(R+'md/eng.bin','rb').read())
+nh=patchhw()
+for a,v in D.relv.items(): struct.pack_into('>I',img,a,reloc(v,a)&0xffffffff)
+# neutraliza escrituras a vectores ($13c)
+for a in (0x1b66,0x1a8e,0x1966): pass
+def J(a,h,k='jmp'): struct.pack_into('>HI',img,a,0x4ef9 if k=='jmp' else 0x4eb9,SYM[h])
+def W(a,*ws): struct.pack_into('>%dH'%len(ws),img,a,*ws)
+def L(a,v): struct.pack_into('>I',img,a,v)
+# lecturas directas del fichero cargado: paletas del mapa, trozo de mapa de la fase 16 y graficos de la 22
+L(0x1099e,SYM['T_MAPP']); L(0x109ce,SYM['T_MAPP']); L(0x109ae,SYM['T_MAPP']+2); L(0x109dc,SYM['T_MAPP']+2); L(0x12696,SYM['T_B6P'])
+W(0x1fe7a,0x4bf9); W(0x1fe80,0x4df9); L(0x1fe88,0x10000+0x3d632); W(0x1fe8c,0x6000,0x28)
+for a,h in ((0x3d632,'h_lze'),(0x31f4,'h_file'),(0x32ee,'h_save'),(0x239da,'h_map'),(0x3954,'h_3954'),(0x3850,'h_3850'),(0x3890,'h_3890'),(0x38b0,'h_38b0'),(0x38d2,'h_38d2'),(0x4376a,'h_clr2'),(0x43788,'h_clr0'),(0x437a6,'h_clr1'),
+            (0x43694,'h_txt0'),(0x436d8,'h_txt4'),(0x2548,'h_char'),(0x25608,'h_build'),(0x224c,'h_rts'),(0x2860e,'h_cell'),(0x2852e,'h_blk'),(0x28ea2,'h_bgm'),(0x23b84,'h_clm7'),(0x23b8c,'h_clm5')): J(a,h)
+for a in(0x3e808,0x3e86e,0x3eb88,0x3ec22,0x3ec88): W(a,0x4e75)
+for a in(0x2822c,0x28352): J(a,'h_xl1','jsr'); W(a+6,0x4e71,0x4e71)
+for a,h in((0x25722,'h_colA'),(0x257ae,'h_colA'),(0x25954,'h_colB'),(0x259b8,'h_colB')): J(a,h,'jsr'); W(a+6,0x4e71)
+W(0x28e7a,0x4e48); W(0x28e18,0x4e48)
+for a in(0x290f2,0x291c4,0x291da): assert struct.unpack_from('>H',img,a)[0]==0x3031; W(a,0x4e49)
+J(0x18c0,'h_post','jsr')
+W(0x21e72,0,0) # tabla de destinos en VRAM de texto (E0xxxx = espejo de la RAM en MD)
+for a in(0x1862,0x1888): J(a,'h_pause','jsr'); W(a+6,0x4e71)
+for a,h in((0x204ac,'vsA'),(0x2057a,'vsA'),(0xf6e,'vsA'),(0x50ee,'vsB'),(0x1a6a8,'vsB'),(0x43456,'vsC'),(0x41e52,'vsD'),(0x43e94,'vsD'),(0x185ac,'vcA'),(0x18616,'vcA'),(0x1864e,'vcA'),(0x18672,'vcA'),(0x19db0,'vcB')): J(a,'h_'+h,'jsr')
+nr=0
+for a in [x for x in I if 0x17600<=x<0x17900 or 0x1aa00<=x<0x1aa80]:
+    q=struct.unpack_from('>HH',img,a)
+    t={0x8376:5,0xc376:6,0x3d81:7}.get(q[0])
+    if t and q[1]>>8==0x08: W(a,0x4e40+t); nr+=1
+rom[TEXT:TEXT+END]=img
+print('usado KB',len(rom)/1024)
+rom+=bytes(-len(rom)%0x20000)
+struct.pack_into('>I',rom,0x1a4,len(rom)-1)
+s=int(np.frombuffer(bytes(rom[0x200:]),'>u2').astype(np.uint64).sum())&0xffff; struct.pack_into('>H',rom,0x18e,s)
+open(O+'dracula_md.bin','wb').write(rom); pickle.dump(SYM,open(R+'sym.pkl','wb'))
+print('hw',nh,'rmw',nr,'ROM KB',len(rom)//1024,'lze',len(keys),'mapas',len(ms))
