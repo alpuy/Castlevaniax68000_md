@@ -44,7 +44,7 @@ def go(sec,frames=2600,seed=0):
             sp=s[:1024].reshape(-1,8)
             for e in sp:
                 if e[7]&3: spr[(int(e[4]&15),bytes(s[0x8000+int(e[5])*128:0x8080+int(e[5])*128]))]+=1
-            if sec in(3,4,5,12,14,17):
+            if sec in(2,3,4,5,12,14,17):
                 for t in ((0xc000,) if sec in(3,4) else (0xe000,)):
                     for e,n in zip(*np.unique(np.frombuffer(s[t:t+0x2000].tobytes(),'>u2')&0xfff,return_counts=True)): e=int(e); bgc[(e>>8&15,bytes(s[0x8000+(e&255)*32:0x8020+(e&255)*32]))]+=int(n)
             if (mapa or st9>10 or (intro and x.w(0xca6)>=4)) and not shots: shots=[x.arr('tv',0x80000).copy(),s.copy(),x.arr('crtc',64).copy(),vc.copy()]; lnt=x.arr('lnt',256*20,C.c_uint16).reshape(256,20).copy()

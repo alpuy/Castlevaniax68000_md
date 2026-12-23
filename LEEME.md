@@ -26,7 +26,7 @@ En el menú: elegir jugador, NAME ENTRY y escribir un nombre. La partida se guar
 
 ## Velocidad
 
-La lógica va a 60 ticks por segundo (medido en emulador con mandos automáticos; la fase 18 queda en 59,3).
+La lógica va a 60 ticks por segundo (medido en emulador con mandos automáticos; las fases 3 y 18 quedan en 59, la 10 en 59,5).
 Si un tick no cabe en un cuadro se omite esa imagen, no el tick: el juego no se ralentiza.
 Excepción: la entrada del dragón de la fase 6 va a unos 40 ticks por segundo durante unos 7 segundos.
 
@@ -34,6 +34,9 @@ Excepción: la entrada del dragón de la fase 6 va a unos 40 ticks por segundo d
 
 - Hay menos colores (61 en pantalla), así que algunos tonos cambian.
 - El agua translúcida se imita: en la fase 6 cambiando la paleta a mitad de pantalla (borde recto, sin olas) y en las fases 4 y 5 con un color ya mezclado.
+- Fase 1: no se reproduce el árbol que cae.
+- Fases 1 (interior) y 3: la noche tras las ventanas es un color liso.
+- Fase 4: falta la caída de ácido verde.
 
 ## Cómo está hecho
 

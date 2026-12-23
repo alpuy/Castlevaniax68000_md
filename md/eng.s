@@ -339,16 +339,11 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  move.w (%a0,%d1.w),%d4
  andi.w #0xC000,%d0
  or.w %d0,%d4
+ tst.w fold
+ bne hc_fold
  tst.w cursec
  bne.s 3f
- cmpi.w #590,0xFF1930
- bcc.s 4f
- move.w %d2,%d1
- andi.w #0x1F80,%d1
- cmpi.w #0xD80,%d1
- bcs.s 4f
- moveq #0,%d4
-4: move.w %d4,%d1
+ move.w %d4,%d1
  andi.w #0x7FF,%d1
  bne.s 3f
  tst.w pm0
@@ -356,6 +351,7 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  move.l %a5,%d1
  btst #19,%d1
  bne 9f
+hc_cel:
 3: lea 0xFF8000,%a0
  adda.w %d2,%a0
  cmp.w (%a0),%d4
@@ -451,6 +447,17 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  move.w %d6,%sr
 9: movem.l (%sp)+,%d2-%d6/%a0-%a2
  rts
+hc_fold: move.w %d4,%d1  | capa fundida: donde no hay escalera se ve el BG
+ andi.w #0x7FF,%d1
+ bne hc_cel
+ btst #13,%d2
+ bne hc_cel
+ moveq #0,%d1
+ move.w %d2,%d1
+ move.l %d1,-(%sp)
+ jsr c_fold
+ addq.l #4,%sp
+ bra 9b
 
 | --- traduce a6 (virtual) a puntero ROM; conserva todo lo demas
  .global x6
@@ -1028,6 +1035,10 @@ t_err: move.w #0x2700,%sr
  BV colad,0xFF2DC8
  BV cull,0xFF2DCC
  BV cprio,0xFF2DCE
+ BV fold,0xFF2DD0
+ BV foldbw,0xFF2DD2
+ BV fqh,0xFF2DD4
+ BV fqt,0xFF2DD6
  BV dra,0xFF2F00
  BV PN,0xFF2E00
  BV PT,0xFF2E80

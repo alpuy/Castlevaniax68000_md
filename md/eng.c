@@ -29,12 +29,11 @@ extern u16 pm0,pm1; extern u8 bgt[2],scA,scB; extern u8 bgon;
 #define PQS ((u32*)0xFF4060)   /* origen de cada bloque a subir */
 extern u16 vcnt,pend,dispcnt,chbud,vcn,blankw; extern u16 chlive,chclk,spclk;
 #define CHB (BGBASE+NSLOT-256)
-extern const u8 T_CT3[],T_CT4[],T_LUT[]; extern const u16 T_CM3[],T_CM4[],T_LUS[]; extern u16 cull,cprio;
+extern const u8 T_CT3[],T_CT4[],T_LUT[]; extern const u16 T_CM3[],T_CM4[],T_LUS[]; extern u16 cull,cprio,fold,foldbw;
 #define LUNAT 1328   /* tiles de la luna (fase 16): los 80 ultimos huecos de fondo */
 /* por seccion: pagina0, pagina1, tabla ebc000, tabla ebe000 -> plano (0=A,1=B,2=nada); scroll A, scroll B (0,1=paginas 2=BG0 3=BG1) */
 extern const u16 T_TXTT[],T_TXTM[]; extern const u32 T_TXTN; extern u8 txton;
-static const u8 LAY[27][6]={{2,2,2,2,0,0},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,2,2,2,0,3},{0,2,2,2,0,3},{0,2,2,1,0,2},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},
- {0,1,2,0,0,1},{0,1,2,2,0,1},{1,2,2,0,0,0},{0,1,2,2,0,1},{0,1,2,2,0,1},{1,2,2,0,2,0},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1}};
+static const u8 LAY[27][6]={{0,2,2,2,0,0},{0,1,2,2,0,1},{0,1,2,0,0,1},{0,2,2,2,0,3},{0,2,2,2,0,3},{0,2,2,1,0,2},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,0,0,1},{0,1,2,2,0,1},{1,2,2,0,0,0},{0,1,2,2,0,1},{0,1,2,2,0,1},{1,2,2,0,2,0},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,2,0,1},{0,1,2,0,0,1},{0,1,2,2,0,1}};
 extern const u8*const T_LOR[]; extern void blkcopy(void*d,const void*s,u32 n); extern void recolor(u8*d,const u8*s,const u8*lut);
 static inline u16 irqoff(void){u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w #0x700,%%sr":"=d"(s)); return s;}
 static inline void irqon(u16 s){__asm__ volatile("move.w %0,%%sr"::"d"(s):"cc");}
@@ -83,8 +82,32 @@ static void bgcell(u16 pl,u16 row,u16 col,u16 w){ u16 n=w&255,c=w>>8&15; u32*q=(
   u16*s=(u16*)A_SHN+pl*4096+((row&63)<<6)+(col&63); if(!e)n=chget(c<<8|n); if(!e&&!n) e=1; u16 v=e?0:0x2000|(w&0xC000)|((c&15)<<8)|n; u16 o=*s; if(o==v) return;
   u16 z=irqoff(); *s=v; if(!e&&!CHR[n]++) chlive++; if(o&0x2000) chfree(o&255); else { o&=0x7ff; u16*sm=(u16*)A_SLOTMAP,*rf=(u16*)A_REF; if(o){u16 sl=sm[o]; if(sl&&--rf[sl]==0){sm[o]=0;((u16*)A_FREE)[nfree++]=sl;}} }
   VDPC32=VW(0xC000+(pl<<13)+((row&63)<<7)+((col&63)<<1)); VDPD16=e?BGBASE:(CHB+n)|((u16)T_SEC[cursec].linb[c]<<13)|((w&0xC000)>>3); irqon(z); }
+/* fases 1 (interior) y 3: las dos mitades del mapa BG (cortinas y cristales) se funden con las escaleras en el plano delantero.
+   Los originales se guardan en las filas 32-63 de las copias, que ahi no se usan */
+/* Las celdas vacias se guardan como 0; lo que se ve es siempre: escalera, si no cortina, si no cristal */
+static u16 vacio(u16 w){ const u32*q=(u32*)(PCGSRC[(w&255)>>2]+((w&3)<<5)); return !(q[3]||q[4]||q[0]||q[7]||q[1]||q[2]||q[5]||q[6]); }
+void c_fold(u32 off){ u16*s=(u16*)(A_SHN+(off&0x1FFF)); bgcell(0,off>>7&31,off>>1&63,s[2048]?s[2048]:s[4096+2048]); }
+static void __attribute__((optimize("O2"))) foldblk(u16 row,u16 col,const u16*m,s16 dx,s16 dj,u16 fx,u16 nx,u16 ny){ register u16 bw=foldbw; const u8*lin=T_SEC[cursec].linb; s16 pd=(row&32)?(4096+2048)*2:2048*2; u16 r=row&31,c=col&63; u16*s=(u16*)A_SHN+(r<<6)+c; u32 vb=VW(0xC000+(r<<7)+(c<<1)); s16 sal=128-(nx<<1); u8 h=0; dx<<=1; dj<<=1; nx--; ny--;
+#define PP (*(u16*)((u8*)s+pd))
+  do{ u32 v0=vb; s16 n=nx; u16 z=irqoff();
+    do{ u16 w=*m^fx; m=(const u16*)((const u8*)m+dx); if(PP==w) goto sig; { u16 k=w&0xfff,q=0;
+      if(k==bw) w=0; else { h=CHH[HK(k)]; q=h; while(q&&CHK[q]!=k) q=CHN[q]; if(!q&&vacio(w)){ foldbw=bw=k; w=0; } }   /* si esta en la cache no es vacio */
+      if(!w&&!PP) goto sig; PP=w;
+      if(pd!=4096){ if(s[2048]) goto sig; } else if(!w){ w=s[4096+2048]; k=w&0xfff; q=w?CHH[HK(k)]:0; while(q&&CHK[q]!=k) q=CHN[q]; }
+      u16 o=*s; if(o&&!(o&0x2000)) goto sig; if(!q){ if(w||o) bgcell(0,(s-(u16*)A_SHN)>>6,(s-(u16*)A_SHN)&63,w); goto sig; }
+      u16 v=0x2000|(w&0xC000)|(k&0xf00)|q; if(o==v) goto sig; *s=v; if(!CHR[q]++)chlive++; if(o)chfree(o&255); VDPC32=vb; VDPD16=(CHB+q)|((u16)lin[k>>8]<<13)|((w&0xC000)>>3); }
+      sig: s++;vb+=0x20000; }while(--n>=0);
+    irqon(z); s=(u16*)((u8*)s+sal); vb=v0+0x800000; m=(const u16*)((const u8*)m+dj); if((++row&31)==0){ s-=32*64; vb-=0x10000000; } }while(ny--); }
+/* cola de 32 bloques de 4x4 (en PN/PT, 256 bytes: RAM del agua de la fase 6, que aqui no se usa): el juego escribe franjas enteras fuera de pantalla y se pintan poco a poco */
+typedef struct {const u16*m; u16 d,rc;} FQ;
+#define FQV ((FQ*)0xFF2E00)
+extern u16 fqh,fqt;
+static void fqone(void){ FQ*q=FQV+(fqt++&31); const u16*m=q->m; u16 d=q->d,row=q->rc>>6,col=q->rc&63; s16 dx=1,dy=4; if(d&0x4000){m+=3;dx=-1;} if(d&0x8000){m+=12;dy=-4;} dy-=dx*4;
+  if(col<=60) foldblk(row,col,m,dx,dy,d&0xC000,4,4); else { dy+=dx*3; for(u16 x=0;x<4;x++,m+=dx) foldblk(row,(col+x)&63,m,dx,dy,d&0xC000,1,4); } }
+static void bgput(u16 pl,u16 row,u16 col,u16 w){ if(!fold) bgcell(pl,row,col,w); else foldblk(row&63,col,&w,1,0,0,1,1); }
 void c_bgm(R*r){ u32 a=r->a[6]&0xffffff; u16 pl=bgt[a>>13&1]; if(!bgon||pl>1||a<0x6BC000||a>=0x6C0000) return; u16 d=(u16)r->d[0]; const u16*m=(u16*)xl((r->a[4]&0xffffff)+((u32)(d&0x3fff)<<5)); u16 row=(a&0x1fff)>>7,col=(a&127)>>1,fx=d&0xC000;
-  if(cursec==12||cursec==14){ for(u16 y=0;y<4;y++) for(u16 x=0;x<4;x++){ u16 w=m[((d&0x8000)?3-y:y)*4+((d&0x4000)?3-x:x)]; bgcell(pl,row+y,col+x,w^fx);} return; }
+  if(fold){ if((u16)(fqh-fqt)>=32) fqone(); { FQ*q=FQV+(fqh++&31); q->m=m; q->d=d; q->rc=row<<6|col; } return; }
+  if(cursec==12||cursec==14){ for(u16 y=0;y<4;y++) for(u16 x=0;x<4;x++){ u16 w=m[((d&0x8000)?3-y:y)*4+((d&0x4000)?3-x:x)]; bgput(pl,row+y,col+x,w^fx);} return; }
   /* via rapida: si el caracter ya esta en la cache y la celda no cambia de tipo, solo se escribe el nombre */
   const u8*lin=T_SEC[cursec].linb; s16 dx=(d&0x4000)?-1:1,dy=0; if(d&0x4000){m+=3;dy=8;} if(d&0x8000){m+=12;dy-=8;} 
   for(u16 y=0;y<4;y++,m+=dy){ u16 rw=(row+y)&63; u16*sh=(u16*)A_SHN+(pl?4096:0)+(rw<<6); u32 vb=VW(0xC000+(pl<<13)+(rw<<7));
@@ -96,7 +119,7 @@ void c_t8(R*r){ r->d[0]=(r->d[0]&0xffff0000UL)|*(u16*)xl(r->a[3]); r->a[3]+=2; }
 void c_t9(R*r,u32 d8){ r->d[0]=(r->d[0]&0xffff0000UL)|*(u16*)xl(r->a[1]+(s16)r->d[2]+(d8&0xff)); }
 /* copia generica: devuelve sin copiar si el destino es memoria de video virtual */
 static void cp(u32 s,u32 d,u32 n){ d&=0xffffff;
-  if(d>=0x6B8000&&d<0x6C0000){ u32 p=xl(s); u16 k=(d-0x6B8000)>>7; if(d&0x7f) return; if(bgon&&k>=128&&bgt[(k-128)>>6]<2){ u16 pl=bgt[(k-128)>>6]; const u16*m=(u16*)p; for(u32 o=d&0x1fff;n>=2&&o<0x2000;n-=2,o+=2) bgcell(pl,o>>7,(o&127)>>1,*m++); return; } n=(n+127)>>7; u16 m=n>256-k?256-k:n; u32*q=PCGSRC+k; while(m--){ if(*q++==p){p+=128;k++;continue;} PCGSRC[k]=p;SLOTPAL[k]=0xff; if(bgon&&k<64){ chdirty(k); if(vcn){ if(!chbud){k++;break;} } } k++; p+=128;} return; }
+  if(d>=0x6B8000&&d<0x6C0000){ u32 p=xl(s); u16 k=(d-0x6B8000)>>7; if(d&0x7f) return; if(bgon&&k>=128&&bgt[(k-128)>>6]<2){ u16 pl=bgt[(k-128)>>6]; const u16*m=(u16*)p; for(u32 o=d&0x1fff;n>=2&&o<0x2000;n-=2,o+=2) bgput(pl,o>>7,(o&127)>>1,*m++); return; } n=(n+127)>>7; u16 m=n>256-k?256-k:n; u32*q=PCGSRC+k; while(m--){ if(*q++==p){p+=128;k++;continue;} PCGSRC[k]=p;SLOTPAL[k]=0xff; if(bgon&&k<64){ chdirty(k); if(vcn){ if(!chbud){k++;break;} } } k++; p+=128;} return; }
   if(d<0xFF0000) return;
   if(d==TMPB) tmpbind=0;
   s=xl(s); u8*q=(u8*)d,*w=(u8*)s; if(!((s|d)&1)){ while(n>=4){*(u32*)q=*(u32*)w;q+=4;w+=4;n-=4;} } while(n--)*q++=*w++; }
@@ -122,7 +145,7 @@ void c_vcB(R*r){ u32 n=CNT(0); u32 s=r->a[1]&0xffffff,d=r->a[2]&0xffffff;
   cp(r->a[1],r->a[2],n*4); r->a[1]+=n*4; r->a[2]+=n*4; r->d[0]|=0xffff; }
 /* limpieza de paginas graficas */
 static void clrpage(u16 mask){ u16*s=(u16*)A_SHN,*sm=(u16*)A_SLOTMAP,*rf=(u16*)A_REF,*fr=(u16*)A_FREE;
-  for(u16 p=0;p<2;p++) if(mask>>p&1){ u16*q=s+p*4096; for(u16 row=0;row<64;row++){ u16 z=irqoff(); 
+  for(u16 p=0;p<2;p++) if(mask>>p&1){ u16*q=s+p*4096; for(u16 row=0;row<64;row++){ if(fold&&row>31){ for(u16 i=0;i<64;i++)*q++=0; continue; } u16 z=irqoff(); 
      for(u16 i=0;i<64;i++,q++){ u16 o=*q; if(o){ *q=0; if(o&0x2000){chfree(o&255);o=0;} o&=0x7ff; if(o){u16 sl=sm[o]; if(sl&&--rf[sl]==0){sm[o]=0;fr[nfree++]=sl;}}}}
      VDPC32=VW(0xC000+(p<<13)+(row<<7)); u32 b=((u32)BGBASE<<16)|BGBASE; for(u16 i=0;i<32;i++)VDPD32=b; irqon(z);} } }
 static u16 pmask(u16 v){return v==0xffff?0:v?2:1;}
@@ -157,12 +180,12 @@ static void drastep(void){ u16 k=VAR(0x1986),p=k<17?DP[k]:255;
   if(!dra.busy){ if(p==dra.cur) return; dra.busy=1; dra.tgt=p; dra.tl=T_DRP[p].l; dra.left=T_DRP[p].n; dra.dst=(u32)(BGBASE+1+(dra.buf?0:300))<<5; }
   if(dra.left){ u16 n=dra.left>56?56:dra.left; dra.left-=n; VDPC32=VW(dra.dst); dra.dst+=n<<5; const u16*l=dra.tl; dra.tl+=n; do{ const u32*t=(const u32*)(T_DRT+*l++); VDPD32=*t++;VDPD32=*t++;VDPD32=*t++;VDPD32=*t++;VDPD32=*t++;VDPD32=*t++;VDPD32=*t++;VDPD32=*t; }while(--n); return; }
   { u16 b=!dra.buf; const u32*m=(const u32*)T_DRP[dra.tgt].m; u32 a=(BGBASE+(b?300:0))*0x10001UL; for(u16 y=0;y<32;y++){ VDPC32=VW(0xD000+(y<<7)+(b<<6)); for(u16 x=0;x<16;x++)VDPD32=*m+++a; } dra.buf=b; dra.cur=dra.tgt; dra.busy=0; } }
-void c_flush(void){ const SEC*S=&T_SEC[cursec]; u16 agua=cursec==5&&VAR(0xca4)>=9&&VAR(0xca4)<=12&&!boxmode; if(agua){ VDPC32=0xC0000000UL; const u32*q=(const u32*)PN; for(u16 i=0;i<32;i++)VDPD32=*q++; } VDPC16=agua?0x8014:0x8004;
+void c_flush(void){ const SEC*S=&T_SEC[cursec]; if(cursec==0||cursec==25) VDPC16=(fold==1||(cursec==0&&VAR(0xca4)==9&&VAR(0xcd4)==4))?0x8134:0x8174; /* carga del interior de la fase 1: en negro, como el original */ u16 agua=cursec==5&&VAR(0xca4)>=9&&VAR(0xca4)<=12&&!boxmode; if(agua){ VDPC32=0xC0000000UL; const u32*q=(const u32*)PN; for(u16 i=0;i<32;i++)VDPD32=*q++; } VDPC16=agua?0x8014:0x8004;
   V16(0xA11100)=0x100; while(V16(0xA11100)&0x100); 
   u16 done=satready; if(satready){ dispcnt++; dma(A_SAT,0xB800,nsat<<3); for(u16 i=0;i<npq;i++) dma(PQS[i],(u16)pqd[i]<<7,128); npq=0; satready=0; }
   V16(0xA11100)=0;
   u16 r1=V16(SH_VC+0x10); 
-  if(!done&&VAR(0xcae)) goto pal2; { u16 a=scA,b=scB,sw=0; if(!bgon&&(r1&3)>=2){sw=1;a=1;b=0;}
+  if(!done&&VAR(0xcae)) goto pal2; { u16 a=scA,b=scB,sw=0; if((!bgon||fold)&&(r1&3)>=2){sw=1;a=1;b=0;}
     VDPC16=0x8200|(sw?0x38:0x30); VDPC16=0x8400|(sw?6:7); u16 crop=boxmode?0:32; static const u8 of[4]={0x18,0x20,0x40,0x44};
     const u16*pa=(u16*)(SH_CRTC+of[a]),*pb=(u16*)(SH_CRTC+of[b]); if(dra.st&&cursec==5){ drascr(); pa=&dra.x; }
     if(txton){ u16 ax=-pa[0],x=VAR(0xaa4),b0=-(VAR(0xcac)&0x1ff),b1=-(x>>2),b2=-(x>>1); for(u16 i=0;i<28;i++){ VDPC32=VW(0xBC00+(i<<5)); VDPD16=ax; VDPD16=i<3?b0:i<11?b1:b2; } VDPC32=0x40000010UL; VDPD16=pa[1]+crop; VDPD16=crop; goto pal; }
@@ -173,7 +196,7 @@ void c_flush(void){ const SEC*S=&T_SEC[cursec]; u16 agua=cursec==5&&VAR(0xca4)>=
   if(cursec==3||cursec==4) for(const u16*q=T_AGU+(cursec-3)*16;*q!=0xffff;q+=3){ VDPC32=0xC0000000UL|((u32)q[0]<<16); VDPD16=((T_RGB[V16(SH_PAL+q[1])>>1]+q[2])>>1)&0xEEE; } }
 extern void cellw(u16 w,u32 a5);
 static void up(u32 d,const u16*s,u16 n){ while(n){ u16 k=n>128?128:n,z=irqoff(); n-=k; VDPC32=VW(d); d+=k<<1; while(k--)VDPD16=*s++; irqon(z); } }
-void c_sec(u16 sec,u16 keep){ const SEC*S=&T_SEC[sec]; clrpage(3); cursec=sec; dra.st=0; { u32*q=(u32*)PN; for(u16 i=0;i<64;i++)*q++=0; } { const u8*l=LAY[sec]; pm0=l[0]>1?0xffff:(u16)l[0]<<13; pm1=l[1]>1?0xffff:(u16)l[1]<<13; bgt[0]=l[2];bgt[1]=l[3];scA=l[4];scB=l[5]; bgon=l[2]<2||l[3]<2||sec==3||sec==4; cull=sec==10?0xC30F:0; cprio=sec==15?0x8000:0; for(u16 i=0;i<256;i++){CHK[i]=0xffff;CHR[i]=0;CHN[i]=0;CHH[i]=0;} chlive=0;chclk=0; } tabp=S->tab; tilep=S->tiles; u16*fr=(u16*)A_FREE; 
+void c_sec(u16 sec,u16 keep){ const SEC*S=&T_SEC[sec]; clrpage(3); cursec=sec; dra.st=0; { u32*q=(u32*)PN; for(u16 i=0;i<64;i++)*q++=0; } { const u8*l=LAY[sec]; pm0=l[0]>1?0xffff:(u16)l[0]<<13; pm1=l[1]>1?0xffff:(u16)l[1]<<13; bgt[0]=l[2];bgt[1]=l[3];scA=l[4];scB=l[5]; bgon=l[2]<2||l[3]<2||sec==3||sec==4; fold=sec==25?1:sec==2?2:0; foldbw=0xffff; fqh=fqt=0; /* 1: cargando el interior */ cull=sec==10?0xC30F:fold?0xF0F0:0; VDPC16=fold?0x8720:0x8700; cprio=sec==15?0x8000:0; for(u16 i=0;i<256;i++){CHK[i]=0xffff;CHR[i]=0;CHN[i]=0;CHH[i]=0;} chlive=0;chclk=0; } tabp=S->tab; tilep=S->tiles; u16*fr=(u16*)A_FREE; 
   for(u16 i=0;i<2048;i++)((u16*)A_SLOTMAP)[i]=0; for(u16 i=0;i<1024;i++)((u16*)A_REF)[i]=0; nfree=0; for(u16 i=(bgon||sec==0?NSLOT-256:sec==15?NSLOT-80:NSLOT)-1;i>0;i--)fr[nfree++]=i;
   for(u16 i=0;i<256;i++){SLOTPAL[i]=0xff;} if(!keep)for(u16 i=0xA0;i<256;i++)if(i<0xD0||i>=0xE0)TVCHK[i]=(u32)T_ZERO; { const u8*f=T_FONT,*l=S->lut; for(u16 t=0;t<192;t++){u16 z=irqoff(); VDPC32=VW(FONTB*32+(t<<4)); for(u16 i=0;i<8;i++,f+=2)VDPD16=(l[f[0]]<<8)|l[f[1]]; irqon(z);} } { u16 i=0; while(i<2048&&(S->tab[i]&0x7ff))i++; blankw=i<2048?i:0xffff; } ovn=0; for(u16 i=0;i<256;i++)((u32*)A_OVL)[i]=0; txton=0; VDPC16=0x8B00;
   if(sec==15) up(LUNAT<<5,(const u16*)T_LUT,1280);
@@ -199,8 +222,8 @@ static void ending(void){ u16 z=irqoff(); s_play(0xFD); s_play(0xBF); pic(T_ENT,
     c=0; for(u16 y=0;y<13;y++){ VDPC32=0x40000003UL+((u32)y<<23); for(u16 x=0;x<32;x++) VDPD16=*g++&&c<440?0x280+c++:0; } }
   for(;t<4880;t++) vb(); s_play(0xFF); pfade(T_ENP,0); for(t=0;t<60;t++)vb(); VDPC16=0x8134; vclr(); VDPC16=0x8174; VDPC16=0x9204; VDPC16=0x8F02; c_sec(0,1); VAR(0xcd4)=0; VAR(0xcd6)=0; VAR(0xca6)=3; irqon(z); }
 void c_tick(void){ u16 st=VAR(0xca4); if(st<=2){ __asm__ volatile("jmp _start"); } if(st==13&&VAR(0xca6)<3) ending(); boxmode=!(st==8||st==9||st==7||st==10||st==11); if(st==11&&VAR(0xca6)==2&&cursec!=26){ c_sec(26,1); TVCHK[0xA0]=(u32)T_ZERO; } u16 sec=VAR(0xd06); while(sec>=24)sec-=24; if(st==7&&sec==0) sec=24; if(sec!=cursec&&(st==6||st==7||st==8)) c_sec(sec,1);
-  if(cursec==0&&st==9&&VAR(0xada)==2){ c_sec(25,1); redraw(); }
-  if(cursec==0&&st==9){ if(!txton) txtdraw(); if(pm0&&VAR(0x1930)>=0x100){ pm0=0; redraw(); } } }
+  if(fold){ u16 n=fqh-fqt; n=n>22?4:n>10?2:n?1:0; while(n--) fqone(); } if(fold==1&&VAR(0xada)==2) fold=2; if(cursec==0&&st==9&&VAR(0xada)>=2) c_sec(25,1); /* interior de la fase 1: en cuanto empieza el cambio, antes de que el juego lo dibuje */
+  if(cursec==0&&st==9){ if(!txton) txtdraw(); } }
 static const u16 vregs[]={0x8004,0x8174,0x8230,0x832C,0x8407,0x855C,0x8600,0x8700,0x8800,0x8900,0x8ABF,0x8B00,0x8C00,0x8D2F,0x8E00,0x8F02,0x9011,0x9100,0x9204};
 #define TSTF (*(volatile u16*)0xFF2DEE)
 static u16 title(void){ if(TSTF==0x5A5A) return 6;

@@ -167,6 +167,8 @@ def go(rec):
             a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; h[PZ[256+c*16:272+c*16]]=0; cb[j,256+c*16:272+c*16]=h
         f=cw.sum()*(6. if sec==5 else 1.); wb=np.array([min(rec['bgc'][k],3000) for k in BG],float); wb*=f/wb.sum()
         cnt=np.vstack([cnt,cb]); cw=np.concatenate([cw,wb]); nz+=list(range(nt,nt+nb))
+    if sec==4:   # cascadas: pocos tiles, pero sin peso extra pierden uno de sus dos azules
+        fv_=cnt[:nt][:,[17,27]].sum(1)>8; print('cascada tiles',fv_.sum()); cw[:nt][fv_]*=max(1,.04*cw.sum()/max(1e-9,cw[:nt][fv_].sum()))
     ncmp=len(cnt)
     if comp is not None:
         cc=np.stack([np.bincount(t[t>=0],minlength=528) for t in comp]).astype(float); m=cc.any(1); wc=np.where(m,1.,0.)*cw.sum()*(float(os.environ.get('CW','.4')) if sec!=15 else .15)/m.sum()
@@ -271,6 +273,8 @@ def go(rec):
     ref=np.full(64,-1,int)
     for l in range(4):
         for i,r in enumerate(LN[l]): ref[l*16+1+i]=r
+    if sec==2:   # noche tras los cristales: color de fondo (posicion 32 de CRAM) = el morado mas usado de la capa de texto
+        h=np.bincount(texto(rec)[64:224,:512].ravel(),minlength=16)[1:]; k=np.argsort(-h)[:4]; m=np.average(pf[257+k],axis=0,weights=h[k]); ref[32]=257+int(k[np.argmin(((pf[257+k]-m)**2*W).sum(1))]); print('noche',ref[32],PAL[ref[32]])
     rms=np.sqrt((e.min(1)*cw).sum()/max(1,(cnt.sum(1)*cw).sum()))
     return dict(lorb=lorb,ag=(AG,(np.rint(bg)[2]*512+np.rint(bg)[1]*32+np.rint(bg)[0]*2) if TR.any() else 0),refj=refj,sec=sec,txt=txt,comp=cmpo,tab=tab,tiles=b''.join(tiles),lut=lut,lin=lin,lutb=lutb,linb=linb,nb=nb,ref=ref,mres=mres,mout=mout,pal=p,rms=rms,sprcost=best)
 def fontpix():

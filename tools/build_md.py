@@ -112,7 +112,7 @@ for q in cv:
     st.append(' .long '+','.join('S%d_%s'%(s,x) for x in('tab','til','ref','lut','lin','lutb','linb'))+',0')
 yt=lambda box:w([(-1&0xffff) if y>271 or (not box and 41<y<72) else y+112 if box else y+112|0x8000 if y<=41 else y+112-32 for y in range(1024)])   # bit 15: zona del marcador, solo pasa el objeto del recuadro
 binf('T_YT0',yt(0)); binf('T_YT1',yt(1))
-_ln={q['sec']:q['lin'] for q in cv}; _ln[25]=_ln[1]; binf('T_ATR',b''.join(w([0x8000|int(_ln[s][h&15])<<13|(h&0xc0)<<5 for h in range(256)]) for s in range(27)))
+_ln={q['sec']:q['lin'] for q in cv}; _ln[25]=_ln[2]; binf('T_ATR',b''.join(w([0x8000|int(_ln[s][h&15])<<13|(h&0xc0)<<5 for h in range(256)]) for s in range(27)))
 tx=cv[0]['txt']; assert len(tx[0])<=8192; binf('T_TXTT',tx[0]); binf('T_TXTM',w(tx[1])); asm.append(' .global T_TXTN\nT_TXTN: .long %d'%(len(tx[0])//2))
 _c={q['sec']:q['comp'] for q in cv}
 _a=[]   # colores translucidos: posicion*2 en CRAM, origen*2 en la paleta X68, color del fondo; fin con -1
@@ -132,7 +132,7 @@ for _p in range(3):
         binf('T_DL%d'%_i,w(np.array(_u)*32)); binf('T_DM%d'%_i,w([_n.get(int(v),0) for v in _q.ravel()])); _dp.append(' .long T_DL%d,T_DM%d,%d'%(_i,_i,len(_u)))
 asm.append(' .balign 4\n .global T_DRP\nT_DRP:\n'+'\n'.join(_dp)); print('dragon KB',len(_t)/1024)
 _r=next(q['refj'] for q in cv if q['sec']==5)*2; binf('T_DRR',w(np.where(_r<0,-1,_r)))
-s26=st.pop(); st.append(st[2]); st.append(s26)
+s26=st.pop(); st.append(st[3]); st.append(s26)
 _t=pickle.load(open(R+'title.pkl','rb')); binf('T_TIT',_t[0]); asm.append(' .global T_TITE\nT_TITE:'); binf('T_TIM',_t[1]); binf('T_TIP',_t[2])
 _e=pickle.load(open(R+'end.pkl','rb')); binf('T_ENT',_e[0]); asm.append(' .global T_ENTE\nT_ENTE:'); binf('T_ENM',_e[1]); binf('T_ENP',_e[2]); binf('T_ENL',_e[3])
 binf('T_ENG',b''.join(w([max(0,(k-700)*60//55)]+t) for k,t in _e[4])+w([5300]+[0]*416)); asm.append(' .global T_ENN\nT_ENN: .long %d'%(len(_e[4])))
