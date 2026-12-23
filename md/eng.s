@@ -96,7 +96,11 @@ h_next: jmp TEXT+0x1834
 h_rts: rts
 
  .global h_build,build,palhalf,chconv
+| el original sube los graficos del protagonista al empezar el cuadro que muestra esta lista ($415ec los encola y $41728 los
+| sube): aqui se hace antes de montarla, para que pose y colocacion salgan en la misma imagen
 h_build: movem.l %d0-%d7/%a0-%a6,-(%sp)
+ jsr TEXT+0x415ec
+ jsr TEXT+0x41728
  jsr c_build
  movem.l (%sp)+,%d0-%d7/%a0-%a6
  rts
