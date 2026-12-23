@@ -131,7 +131,8 @@ build: movem.l %d2-%d7/%a2-%a6,-(%sp)
  andi.w #0x3FF,%d1
  add.w %d1,%d1
  move.w (%a2,%d1.w),%d1
- bmi.s 1b
+ bmi.s 6f
+7:
  moveq #0,%d3
  move.b %d2,%d3
  move.w %d2,-(%sp)
@@ -149,6 +150,10 @@ build: movem.l %d2-%d7/%a2-%a6,-(%sp)
  add.w %d4,%d4
  add.w %d5,%d5
  add.w (%a5,%d5.w),%d4   | atributo segun paleta y volteos
+ btst #1,-1(%a0)        | prioridad 1 (reflejos en los espejos de la fase 18): detras de la pared
+ bne.s 2f
+ andi.w #0x7FFF,%d4
+2:
  move.w %d1,(%a1)+
  move.w %d7,(%a1)+
  move.w %d4,(%a1)+
@@ -163,6 +168,14 @@ build: movem.l %d2-%d7/%a2-%a6,-(%sp)
  subq.w #1,%d0
  movem.l (%sp)+,%d2-%d7/%a2-%a6
  rts
+6: cmpi.w #-1,%d1          | marcador: solo se deja pasar el objeto del recuadro
+ beq 1b
+ cmpi.w #140,%d0
+ bcs 1b
+ cmpi.w #176,%d0
+ bhi 1b
+ andi.w #0x7FFF,%d1
+ bra 7b
 5: movem.l %d0-%d1/%a0-%a1,-(%sp)
  move.l %d2,-(%sp)
  move.l %d3,-(%sp)
@@ -312,7 +325,14 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  bmi 9f
  andi.w #0x1FFF,%d2
  or.w %d3,%d2
- move.w %d0,%d1
+ move.w cull,%d3       | filas (de 8 en 8) que la camara nunca ensena: no gastan memoria
+ beq.s 1f
+ move.w %d2,%d1
+ lsr.w #8,%d1
+ lsr.w #2,%d1
+ btst %d1,%d3
+ bne 9f
+1: move.w %d0,%d1
  andi.w #0x7FF,%d1
  add.w %d1,%d1
  move.l tabp,%a0
@@ -422,6 +442,7 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  andi.w #0xC000,%d4
  lsr.w #3,%d4
  or.w %d4,%d5
+ or.w cprio,%d5
  ori.w #0x4000,%d2
  swap %d2
  move.w #3,%d2
@@ -587,6 +608,52 @@ v_blank: movem.l %d0-%d7/%a0-%a6,-(%sp)
  movem.l %d0/%a0-%a1,-(%sp)
  jmp TEXT+0x17dc
 v_rte: rte
+| --- linea 191 de la fase 6: de ahi abajo la paleta tenida de agua
+v_hbl: cmpi.b #188,0xC00008
+ bcs.s 1f
+ cmpi.b #221,0xC00008
+ bhi.s 1f
+ movem.l %d0/%a0-%a1,-(%sp)
+ lea 0xC00000,%a1
+ lea PT,%a0
+ move.l #0xC0000000,4(%a1)
+ moveq #7,%d0
+2: move.l (%a0)+,(%a1)
+ move.l (%a0)+,(%a1)
+ move.l (%a0)+,(%a1)
+ move.l (%a0)+,(%a1)
+ dbra %d0,2b
+ movem.l (%sp)+,%d0/%a0-%a1
+1: rte
+| --- palagua(ref,T_RGB,destino,agua): 32 colores a RAM, normales y a medias con el agua (destino+128)
+ .global palagua
+palagua: movem.l %d2-%d4/%a2-%a3,-(%sp)
+ move.l 24(%sp),%a0
+ move.l 28(%sp),%a2
+ move.l 32(%sp),%a3
+ move.w 38(%sp),%d3
+ lea SH_PAL,%a1
+ moveq #0,%d0
+ moveq #31,%d1
+ move.w #0xEEE,%d4
+1: moveq #0,%d2
+ move.w (%a0)+,%d0
+ bmi.s 2f
+ move.w (%a1,%d0.w),%d0
+ andi.w #0xFFFE,%d0
+ move.w (%a2,%d0.l),%d2
+2: move.w %d2,(%a3)+
+ add.w %d3,%d2
+ lsr.w #1,%d2
+ and.w %d4,%d2
+ move.w %d2,126(%a3)
+ dbra %d1,1b
+ movem.l (%sp)+,%d2-%d4/%a2-%a3
+ rts
+| --- evento de la fase 6: empieza la subida en balsa
+h_dra: jsr c_dra
+ jmp TEXT+0xe10
+ .global v_hbl,h_dra
 readpad: lea 0xA10003,%a0
  move.b #0x40,(%a0)
  nop
@@ -959,6 +1026,11 @@ t_err: move.w #0x2700,%sr
  BV vcn,0xFF2DC4
  BV blankw,0xFF2DC6
  BV colad,0xFF2DC8
+ BV cull,0xFF2DCC
+ BV cprio,0xFF2DCE
+ BV dra,0xFF2F00
+ BV PN,0xFF2E00
+ BV PT,0xFF2E80
  BV pend,0xFF2DBC
  BV rqp,0xFFF6B0
  BV chm,0xFFF6B2

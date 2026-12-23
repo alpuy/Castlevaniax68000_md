@@ -134,17 +134,18 @@ static u32 rgb(u16 c){int g=c>>11,r=c>>6&31,b=c>>1&31,i=c&1; r=r*2+i;g=g*2+i;b=b
 #define SP16(o) (spr[o]<<8|spr[(o)+1])
 #define CR(n) (crtc[(n)*2]<<8|crtc[(n)*2+1])
 int layers=0xff, nospr=0;
-static void rline(int y){ u32*o=fb+y*256; int r0=io_vc[0x401]&3,r1=VC16(0x500),r2=VC16(0x600)&(layers|0xff00);
+unsigned short lnt[256][20]; /* por linea: scroll X/Y de texto y paleta 0 */
+static void rline(int y){ lnt[y&255][0]=CR(10);lnt[y&255][1]=CR(11); for(int i=0;i<16;i++)lnt[y&255][2+i]=VC16(0x200+i*2); u32*o=fb+y*256; int r0=io_vc[0x401]&3,r1=VC16(0x500),r2=VC16(0x600)&(layers|0xff00);
  u16 gs[256];u8 gt[256];memset(gt,0,256); static u8 sl[256];
  int col=r0;
  if(r2&15||(r2&16)){
   for(int x=0;x<256;x++){ int done=0;
-   if(col==0){ for(int k=0;k<4&&!done;k++){int pg=r1>>(k*2)&3; if(!(r2>>pg&1))continue; int X=(x+CR(12+pg*2))&511,Y=(y+CR(13+pg*2))&511; u8*p=gv+(Y*512+X)*2; int v=(p[0]<<8|p[1])>>(pg*4)&15; if(v){gs[x]=VC16(v*2);gt[x]=1;done=1;}} }
-   else if(col==1){ for(int k=0;k<4&&!done;k+=2){int pg=(r1>>(k*2)&3)>>1; if(!(r2>>(pg*2)&3))continue; 
-      int X=(x+CR(12+pg*4))&511,Y=(y+CR(13+pg*4))&511; u8*p=gv+(Y*512+X)*2; int v=p[1-pg]&15; X=(x+CR(14+pg*4))&511,Y=(y+CR(15+pg*4))&511; p=gv+(Y*512+X)*2; v|=p[1-pg]&0xf0; if(v){gs[x]=VC16(v*2);gt[x]=1;done=1;}} }
+   if(col==0){ for(int k=0;k<4&&!done;k++){int pg=r1>>(k*2)&3; if(!(r2>>k&1))continue; /* el bit activa el puesto de prioridad, no la pagina */ int X=(x+CR(12+pg*2))&511,Y=(y+CR(13+pg*2))&511; u8*p=gv+(Y*512+X)*2; int v=(p[0]<<8|p[1])>>(pg*4)&15; if(v){ if((r2&0x1800)==0x1800&&k==0){gs[x]=VC16((v&14)*2);gt[x]=1+(v&1);} else {gs[x]=VC16(v*2);gt[x]=1;} done=1; if(gt[x]==2)for(int j=1;j<4;j++){ if(!(r2>>j&1))continue; int p2=r1>>(j*2)&3; int X2=(x+CR(12+p2*2))&511,Y2=(y+CR(13+p2*2))&511; u8*q=gv+(Y2*512+X2)*2; int w=(q[0]<<8|q[1])>>(p2*4)&15; if(w){int a=gs[x],b=VC16(w*2); if(b||w){gs[x]=(((a>>11)+(b>>11))>>1)<<11|(((a>>6&31)+(b>>6&31))>>1)<<6|(((a>>1&31)+(b>>1&31))>>1)<<1; gt[x]=1;} break;} } }} }
+   else if(col==1){ for(int k=0;k<4&&!done;k+=2){int pg=(r1>>(k*2)&3)>>1; if(!(r2>>k&3))continue; 
+      int X=(x+CR(12+pg*4))&511,Y=(y+CR(13+pg*4))&511; u8*p=gv+(Y*512+X)*2; int v=p[1-pg]&15; X=(x+CR(14+pg*4))&511,Y=(y+CR(15+pg*4))&511; p=gv+(Y*512+X)*2; v|=p[1-pg]&0xf0; if(v){ if((r2&0x1800)==0x1800&&k==0){gs[x]=VC16((v&254)*2);gt[x]=1+(v&1); if(v&1&&(r2>>2&3)){ int p2=(r1>>4&3)>>1; int X=(x+CR(12+p2*4))&511,Y=(y+CR(13+p2*4))&511; u8*p=gv+(Y*512+X)*2; int w=p[1-p2]&15; X=(x+CR(14+p2*4))&511,Y=(y+CR(15+p2*4))&511; p=gv+(Y*512+X)*2; w|=p[1-p2]&0xf0; if(w){int a=gs[x],b=VC16(w*2); gs[x]=(((a>>11)+(b>>11))>>1)<<11|(((a>>6&31)+(b>>6&31))>>1)<<6|(((a>>1&31)+(b>>1&31))>>1)<<1; gt[x]=1;} }} else {gs[x]=VC16(v*2);gt[x]=1;} done=1;}} }
   }}
  u16 ts[256];u8 tt[256];memset(tt,0,256);
- if(r2&0x20){int Y=(y+CR(11))&1023,xo=CR(10); for(int x=0;x<256;x++){int X=(x+xo)&1023; u32 q=Y*128+X/8; int b=7-(X&7); int v=(tv[q]>>b&1)|(tv[q+0x20000]>>b&1)<<1|(tv[q+0x40000]>>b&1)<<2|(tv[q+0x60000]>>b&1)<<3; if(v){ts[x]=VC16(0x200+v*2);tt[x]=1;}}}
+ if(r2&0x20){int Y=(y+CR(11))&1023,xo=CR(10); for(int x=0;x<256;x++){int X=(x+xo)&1023; u32 q=Y*128+X/8; int b=7-(X&7); int v=(tv[q]>>b&1)|(tv[q+0x20000]>>b&1)<<1|(tv[q+0x40000]>>b&1)<<2|(tv[q+0x60000]>>b&1)<<3; if(v){ts[x]=VC16(0x200+v*2);tt[x]=ts[x]!=0;} /* color 0000 = transparente */}}
  u16 ss[256];u8 st[256];memset(st,0,256);
  if(r2&0x40&&(spr[0x808]&2)){ u8 pr[256];u8 sc[256];memset(pr,0,256);
   for(int n=0;n<128&&!(nospr&1);n++){u8*s=spr+n*8; int p=s[7]&3; if(!p)continue; int sx=(s[0]<<8|s[1])&1023,sy=(s[2]<<8|s[3])&1023; int dy=y+16-sy; if(dy<0||dy>15)continue; int c=s[4]<<8|s[5]; if(c&0x8000)dy=15-dy;
@@ -153,10 +154,10 @@ static void rline(int y){ u32*o=fb+y*256; int r0=io_vc[0x401]&3,r1=VC16(0x500),r
     for(int x=0;x<256;x++){int X=x+X0; int e,v,c; if(!h16){ u8*t=m+(((Y>>3)&63)*64+((X>>3)&63))*2; c=t[0]<<8|t[1]; int px=X&7,py=Y&7; if(c&0x4000)px^=7; if(c&0x8000)py^=7; u8 q=spr[0x8000+(c&255)*32+py*4+px/2]; v=px&1?q&15:q>>4;}
       else {u8*t=m+(((Y>>4)&63)*64+((X>>4)&63))*2; c=t[0]<<8|t[1]; int px=X&15,py=Y&15; if(c&0x4000)px^=15; if(c&0x8000)py^=15; u8 q=spr[0x8000+(c&255)*128+py*4+(px>>3)*64+(px&7)/2]; v=px&1?q&15:q>>4;}
       if(v&&pr[x]<bp){pr[x]=bp;sc[x]=(c>>8&15)<<4|v;}}}
-  for(int x=0;x<256;x++)if(pr[x]&&sc[x]){ss[x]=VC16(0x200+sc[x]*2);st[x]=1;}
+  for(int x=0;x<256;x++)if(pr[x]&&sc[x]){ss[x]=VC16(0x200+sc[x]*2);st[x]=ss[x]!=0;}
  }
  int ps=r1>>12&3,pt=r1>>10&3,pg=r1>>8&3;
- for(int x=0;x<256;x++){ int c=0; for(int k=0;k<3;k++){ if(ps==k&&st[x]){c=ss[x];break;} if(pt==k&&tt[x]){c=ts[x];break;} if(pg==k&&gt[x]){c=gs[x];break;} } o[x]=rgb(c);}
+ for(int x=0;x<256;x++){ int c=0; for(int k=0;k<3;k++){ if(ps==k&&st[x]){c=ss[x];break;} if(pt==k&&tt[x]){c=ts[x];break;} if(pg==k&&gt[x]==1){c=gs[x];break;} if(pg==k&&gt[x]==2){ int b=st[x]?ss[x]:tt[x]?ts[x]:0,a=gs[x]; c=(((a>>11)+(b>>11))>>1)<<11|(((a>>6&31)+(b>>6&31))>>1)<<6|(((a>>1&31)+(b>>1&31))>>1)<<1; break; } } o[x]=rgb(c);}
 }
 static u32 rel32(u8*p){return p[0]<<24|p[1]<<16|p[2]<<8|p[3];}
 int x68_init(const char*exe,const char*a,const char*b){ strcpy(dirA,a);strcpy(dirB,b); static u8 buf[0x100000]; FILE*f=fopen(exe,"rb"); int n=fread(buf,1,sizeof buf,f);fclose(f);

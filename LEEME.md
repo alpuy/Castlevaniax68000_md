@@ -9,7 +9,7 @@ El código 68000 original se reutiliza (parcheado y reubicado); el dibujo, el so
     pip install numpy pillow capstone
     ./generar.sh disco1.zip disco2.zip      # también acepta .dim
 
-Tarda alrededor de un minuto y crea `akumajou_md.bin` (3,9 MB, SRAM en $200001).
+Tarda alrededor de un minuto y crea `akumajou_md.bin` (4 MB, SRAM en $200001).
 Probado con los volcados "(Disk 1 of 2)[a]" y "(Disk 2 of 2)[a3]".
 
 ## Controles
@@ -28,6 +28,12 @@ En el menú: elegir jugador, NAME ENTRY y escribir un nombre. La partida se guar
 
 La lógica va a 60 ticks por segundo (medido en emulador con mandos automáticos; la fase 18 queda en 59,3).
 Si un tick no cabe en un cuadro se omite esa imagen, no el tick: el juego no se ralentiza.
+Excepción: la entrada del dragón de la fase 6 va a unos 40 ticks por segundo durante unos 7 segundos.
+
+## Diferencias gráficas con el original
+
+- Hay menos colores (61 en pantalla), así que algunos tonos cambian.
+- El agua translúcida se imita: en la fase 6 cambiando la paleta a mitad de pantalla (borde recto, sin olas) y en las fases 4 y 5 con un color ya mezclado.
 
 ## Cómo está hecho
 

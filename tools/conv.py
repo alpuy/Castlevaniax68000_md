@@ -72,19 +72,54 @@ def reduce_cols(cols,wts,k):
         if ns==sel: break
         sel=ns
     return [reps[i] for i in sel],float((d[:,sel].min(1)*ww).sum())
+def texto(rec):
+    tv=rec['shots'][0]; return sum(np.unpackbits(tv[k*0x20000:k*0x20000+0x8000].reshape(256,128),axis=1).astype(int)<<k for k in range(4))
+def mezcla(rec,sec,PZ):
+    """fases 4 y 5: capas BG0 (columnas doradas), BG1 (gris) y texto (morada), con el desfase que tienen al empezar la fase, en un
+    solo plano de 32x32 tiles que se repite. Indices de color, -1 = transparente"""
+    s=rec['shots'][1]; tx=texto(rec); w=lambda o:int(s[o])<<8|int(s[o+1]); x0,y0,x1,y1=w(0x800),w(0x802),w(0x804),w(0x806); X2=x1//2
+    X,Y=np.meshgrid(np.arange(256),np.arange(256))
+    def bg(tab,xs,ys):
+        t=np.frombuffer(s[tab:tab+0x2000].tobytes(),'>u2').reshape(64,64).astype(int); XX=(X+xs)&511; YY=(Y+ys)&511; c=t[YY>>3,XX>>3]; px=np.where(c&0x4000,7-(XX&7),XX&7); py=np.where(c&0x8000,7-(YY&7),YY&7)
+        b=s[0x8000+(c&255)*32+py*4+px//2].astype(int); v=np.where(px&1,b&15,b>>4); i=256+(c>>8&15)*16+v; return np.where((v==0)|PZ[i],-1,i)
+    a=bg(0xe000,x0,y0); b=bg(0xc000,x1,y1); t=tx[Y,(X+X2)&127]; t=np.where((t==0)|PZ[256+t],-1,256+t)
+    o=np.where(a>=0,a,np.where(b>=0,b,t)); o[:32]=-1; o=np.roll(o,x1&255,1)
+    return o.reshape(32,8,32,8).transpose(0,2,1,3).reshape(1024,64)
+def luna(rec,PZ):
+    tx=texto(rec)[32:255,256:512]; ys,xs=np.nonzero(tx); y0,x0=int(ys.min()),int(xs.min()); print('luna',x0,y0+32,xs.max(),ys.max()+32); b=np.zeros((80,64),int); q=tx[y0:y0+80,x0:x0+64]; b[:q.shape[0]]=q
+    global LUNA; LUNA=(x0,y0+32); b=np.where((b==0)|PZ[512+b],-1,512+b); return b.reshape(10,8,8,8).transpose(0,2,1,3).reshape(80,64)
+def vq(C,wt,k):
+    """C: tiles n x 64 x 3 (colores MD); devuelve representantes y asignacion"""
+    n=len(C); F=(C*np.sqrt(W)).reshape(n,-1).astype(np.float32); L=C.reshape(n,8,8,3)
+    G=L.reshape(n,4,2,4,2,3).mean((2,4)); F=np.hstack([F,((G*np.sqrt(W)).reshape(n,-1)*2).astype(np.float32)]); q=(F*F).sum(1); D=np.maximum(0,q[:,None]+q[None]-2*F@F.T)
+    sel=[int(np.argmax(wt))]; best=D[sel[0]].copy()
+    while len(sel)<min(k,n): i=int(np.argmax(best*np.sqrt(wt))); sel.append(i); best=np.minimum(best,D[i])
+    for _ in range(8):
+        a=np.argmin(D[:,sel],1); ns=[]
+        for j in range(len(sel)): m=np.nonzero(a==j)[0]; ns.append(int(m[np.argmin((D[np.ix_(m,m)]*wt[m][:,None]).sum(0))]) if len(m) else sel[j])
+        if ns==sel: break
+        sel=ns
+    return sel,np.argmin(D[:,sel],1)
 def go(rec):
     global PAL
     np.random.seed(1); sec=rec['sec']; pals=np.stack(rec['pals']); p=np.frombuffer(np.median(pals.reshape(len(pals),-1,2)@np.array([256,1]),0).astype('>u2').tobytes(),'>u2')
     if sec in(24,26): p=np.frombuffer(pals[int(np.argmax([rgbmd(np.frombuffer(q.tobytes(),'>u2')).sum() for q in pals]))].tobytes(),'>u2')
-    PAL=rgbmd(p)
+    ex=np.zeros(16,int) if rec.get('lnt') is None else rec['lnt'][128,2:18].astype(int)
+    PAL=rgbmd(np.concatenate([p,ex])); PZ=np.concatenate([p,ex])==0   # color 0000 = transparente en texto, sprites y BG
+    comp=None
+    if sec in(3,4): comp=mezcla(rec,sec,PZ)
+    if sec==15: comp=luna(rec,PZ)
     if sec==0:   # la capa de texto usa la paleta 0: cuenta como caracteres BG
         tvr=rec['shots'][0]; P=[np.unpackbits(tvr[k*0x20000+0x1000:k*0x20000+0x8000].reshape(224,128)[:,:64],axis=1) for k in range(4)]; im=sum(P[k].astype(np.uint8)<<k for k in range(4))
         for y in range(0,224,8):
             for x_ in range(0,512,8): t=im[y:y+8,x_:x_+8]; rec['bgc'][(0,((t[:,0::2]<<4)|t[:,1::2]).tobytes())]+=1
+    TR=np.zeros(528,bool)
+    if sec in(3,4,5):   # agua: los indices impares de la pagina 0 son translucidos (color = el par anterior a medias con lo de detras)
+        TR[1:256:2]=True; im=rec['img'].reshape(-1,3)/255.*7; bg=im.mean(0) if sec!=5 else np.array([1.2,1.2,1.8]); q=PAL.copy(); PAL=PAL.astype(float); PAL[1:256:2]=np.rint((q[0:256:2]+bg)/2); print('agua fase',sec+1,'fondo medio',bg)
     # ---- sprites
     use=collections.defaultdict(lambda:np.zeros(16))
     for (c,pat),n in rec['spr'].items():
-        a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; use[c]+=h*min(n,60)
+        a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; h[PZ[256+c*16:272+c*16]]=0; use[c]+=h*min(n,60)
     font=np.zeros(16); f=np.frombuffer(FONT,np.uint8); font=np.bincount(f.ravel(),minlength=16)*20.; font[0]=0
     use[0]=use[0]+font
     cs=sorted(use); tot=sum(use[c].sum() for c in cs)
@@ -116,22 +151,30 @@ def go(rec):
     tv=rec['shots'][0][0x10000:0x50000]
     ids=sorted(used); T=np.stack([tv[((i&0x3ff)+((i&0x400)<<1))*64:][:64] for i in ids])
     cw=np.array([min(used[i],200) for i in ids],float)
+    if sec==5: # la charca (tiles lisos translucidos) la hace el motor tintando la paleta: aqui queda transparente
+        for n in range(len(ids)):
+            if T[n].any() and np.isin(T[n],(23,31)).all() and (T[n]==31).sum()>=16: T[n]=0
     nz=[i for i in range(len(ids)) if T[i].any()]
     pf=PAL.astype(float)
-    cnt=np.zeros((len(ids),512)); 
-    for i in range(len(ids)): cnt[i]=np.bincount(T[i],minlength=512)
+    cnt=np.zeros((len(ids),528)); 
+    for i in range(len(ids)): cnt[i]=np.bincount(T[i],minlength=528)
     cnt[:,0]=0
     # caracteres BG (PCG) como tiles adicionales en el reparto de paletas
     BG=[k for k in rec['bgc'] if any(k[1])]; nb=len(BG); nt=len(ids)
     if nb:
-        cb=np.zeros((nb,512))
+        cb=np.zeros((nb,528))
         for j,(c,pat) in enumerate(BG):
-            a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; cb[j,256+c*16:272+c*16]=h
-        f=cw.sum()*1.0; wb=np.array([min(rec['bgc'][k],3000) for k in BG],float); wb*=f/wb.sum()
+            a=np.frombuffer(pat,np.uint8); h=np.bincount(np.concatenate([a>>4,a&15]),minlength=16); h[0]=0; h[PZ[256+c*16:272+c*16]]=0; cb[j,256+c*16:272+c*16]=h
+        f=cw.sum()*(6. if sec==5 else 1.); wb=np.array([min(rec['bgc'][k],3000) for k in BG],float); wb*=f/wb.sum()
         cnt=np.vstack([cnt,cb]); cw=np.concatenate([cw,wb]); nz+=list(range(nt,nt+nb))
-    fea=(cnt@(pf[:512]*np.sqrt(W)))/np.maximum(1,cnt.sum(1))[:,None]
+    ncmp=len(cnt)
+    if comp is not None:
+        cc=np.stack([np.bincount(t[t>=0],minlength=528) for t in comp]).astype(float); m=cc.any(1); wc=np.where(m,1.,0.)*cw.sum()*(float(os.environ.get('CW','.4')) if sec!=15 else .15)/m.sum()
+        if sec!=15: cw=np.concatenate([cw,wc]); cnt=np.vstack([cnt,cc]); nz=[i for i in nz if i<nt]+[ncmp+int(i) for i in np.nonzero(m)[0]]; cw[nt:ncmp]*=0.02
+        else: cc[:]=cc.sum(0); cnt=np.vstack([cnt,cc]); cw=np.concatenate([cw,wc]); nz+=list(range(ncmp,ncmp+len(cc)))   # toda la luna en una linea
+    fea=(cnt@(pf[:528]*np.sqrt(W)))/np.maximum(1,cnt.sum(1))[:,None]
     def repdist(reps): 
-        q=np.array([[0,0,0] if r<0 else pf[r] for r in reps]); return ((pf[:512,None]-q[None])**2*W).sum(-1)
+        q=np.array([[0,0,0] if r<0 else pf[r] for r in reps]); return ((pf[:528,None]-q[None])**2*W).sum(-1)
     NZ=np.array(nz); bestall=None
     for seed in range(4):
         rng=np.random.RandomState(seed); ctr=fea[NZ[rng.choice(len(NZ),2,replace=False)]]
@@ -150,6 +193,14 @@ def go(rec):
             lab=nl
         err=(e.min(1)*cw).sum()
         if bestall is None or err<bestall[0]: bestall=(err,B,)
+    # los colores 512+ no estan en la paleta que ve el motor: se cambian por el mas parecido de los que si
+    us=np.nonzero(cnt[:,:512].any(0)&~TR[:512])[0]
+    AG=[]
+    for b in bestall[1]:
+        for i,r in enumerate(b):
+            if 0<=r<512 and TR[r]: AG.append((int(r)-1,b,i))   # el motor mezcla el color par con el fondo en cada cuadro
+            if r>=512: j=int(us[np.argmin(((pf[us]-pf[r])**2*W).sum(1))]); print('fase',sec+1,'color',r,PAL[r],'->',j,PAL[j]); b[i]=j
+    AG=[(r,32+16*[id(x) for x in bestall[1]].index(id(b))+1+i) for r,b,i in AG]; print('fase',sec+1,'agua',AG) if AG else 0
     B=bestall[1]; LN=[L[0],L[1],B[0],B[1]]
     ds=[repdist(l) for l in LN]; e=np.stack([cnt@d.min(1) for d in ds],1); lab=np.argmin(e,1)
     near=[d.argmin(1)+1 for d in ds]
@@ -164,9 +215,9 @@ def go(rec):
     lutb=np.zeros((16,256),np.uint8); linb=np.zeros(16,np.uint8)
     for c in range(16):
         if nb:
-            u=cnt[nt:]*cw[nt:,None]; u=u[:,256+c*16:272+c*16].sum(0)
+            u=cnt[nt:ncmp]*cw[nt:ncmp,None]; u=u[:,256+c*16:272+c*16].sum(0)
             if not u.any(): u=np.ones(16); u[0]=0
-            l=int(np.argmin([(d.min(1)[256+c*16:272+c*16]*u).sum() for d in ds])); m=near[l][256+c*16:272+c*16].copy(); m[0]=0; linb[c]=l
+            l=int(np.argmin([(d.min(1)[256+c*16:272+c*16]*u).sum()+(1e12 if sec==5 and n_==3 else 0) for n_,d in enumerate(ds)])); m=near[l][256+c*16:272+c*16].copy(); m[0]=0; m[PZ[256+c*16:272+c*16]]=0; linb[c]=l
             for v in range(256): lutb[c,v]=m[v>>4]<<4|m[v&15]
     # LUT sprites
     lut=np.zeros((16,256),np.uint8); lin=np.zeros(16,np.uint8)
@@ -174,9 +225,23 @@ def go(rec):
         l=0 if c in g[0] else 1; q=np.array([[0,0,0] if r<0 else pf[r] for r in L[l]]); m=np.zeros(16,int)
         for i in range(1,16): 
             dd_=((pf[256+c*16+i]-q)**2*W).sum(-1); m[i]=int(dd_.argmin())+1
+        if not PZ[256+c*16:272+c*16].all(): m[PZ[256+c*16:272+c*16]]=0
         if c==1: l=1; m=np.arange(16)
+        if c==10:
+            co=((rgbmd(ORBE)[:,None]-q[None])**2*W).sum(-1).argmin(1)+1; co[0]=0; lorb=np.array([co[v>>4]<<4|co[v&15] for v in range(256)],np.uint8)
         for v in range(256): lut[c,v]=m[v>>4]<<4|m[v&15]
         lin[c]=l
+    refj=None
+    if sec==5:   # pelea con el jefe: linea 3 = paleta 11 (cabeza) + los pares de la 0 (cuerpo); la pared pasa a usar sus propios colores
+        lin[11]=3; lut[11]=np.arange(256); refj=np.array([-1]*64); 
+        for l in range(3):
+            for i,r in enumerate(LN[l]): refj[l*16+1+i]=r
+        uc=(cnt[nt:ncmp]*cw[nt:ncmp,None]).sum(0); v={}
+        for c in range(16):
+            for i in range(1,16):
+                if linb[c]==2 and lutb[c,i] and uc[256+c*16+i]: v.setdefault(int(lutb[c,i]),{}).update({256+c*16+i:uc[256+c*16+i]})
+        for k,x in v.items(): refj[32+k]=max(x,key=x.get)
+        for i in range(1,16): refj[48+i]=i if i in(2,4,6,8,10,12) else 256+11*16+i
     txt=None
     if sec==0:   # capa de texto de la fase 1 (muralla y cielo) -> tiles de 4bpp
         tvr=rec['shots'][0]; P=[np.unpackbits(tvr[k*0x20000:k*0x20000+0x8000].reshape(256,128)[:,:64],axis=1) for k in range(4)]; im=sum(P[k].astype(np.uint8)<<k for k in range(4))
@@ -187,12 +252,27 @@ def go(rec):
                 if b not in tt: tt[b]=len(tl);tl.append(b)
                 tm.append(tt[b])
         txt=(b''.join(tl),np.array(tm,np.uint16)|int(linb[0])<<13); print('texto fase1 tiles',len(tl))
+    cmpo=None
+    if comp is not None:
+        lb=lab[ncmp:]; Q=np.stack([np.where(t<0,0,near[l][t]) for t,l in zip(comp,lb)]).astype(int); pack=lambda t:bytes(((t[0::2]<<4)|t[1::2]).astype(np.uint8))
+        if sec==15:
+            v=Q.reshape(10,8,64); o=[]
+            for y in(0,4,8):
+                for x in(0,4): o+=[pack(v[yy,xx]) for xx in range(x,x+4) for yy in range(y,min(y+4,10))]
+            cmpo=(b''.join(o),int(lb[0]),LUNA)
+        else:
+            RG=np.stack([np.concatenate([[[0,0,0]],[[0,0,0] if r<0 else pf[r] for r in LN[l]],np.zeros((16,3))])[:16][t] for t,l in zip(Q,lb)]); key={}; ix=[]
+            for t,l in zip(Q,lb): ix.append(key.setdefault((pack(t),int(l) if t.any() else 0),len(key)))
+            ix=np.array(ix); first=[int(np.nonzero(ix==j)[0][0]) for j in range(len(key))]; z=[j for j,(t,_) in enumerate(key) if not any(t)]; rest=[j for j in range(len(key)) if j not in z]
+            sel,a=vq(RG[[first[j] for j in rest]],np.bincount(ix)[rest].astype(float),384); print('fase',sec+1,'mezcla: tiles distintos',len(rest),'->',len(sel))
+            K=list(key); num={j:0xffff for j in z}; num.update({rest[i]:int(a[i])|K[rest[sel[a[i]]]][1]<<13 for i in range(len(rest))})
+            cmpo=(b''.join(K[rest[i]][0] for i in sel),np.array([num[int(j)] for j in ix],np.uint16))
     # permitir -1 como negro
     ref=np.full(64,-1,int)
     for l in range(4):
         for i,r in enumerate(LN[l]): ref[l*16+1+i]=r
     rms=np.sqrt((e.min(1)*cw).sum()/max(1,(cnt.sum(1)*cw).sum()))
-    return dict(sec=sec,txt=txt,tab=tab,tiles=b''.join(tiles),lut=lut,lin=lin,lutb=lutb,linb=linb,nb=nb,ref=ref,mres=mres,mout=mout,pal=p,rms=rms,sprcost=best)
+    return dict(lorb=lorb,ag=(AG,(np.rint(bg)[2]*512+np.rint(bg)[1]*32+np.rint(bg)[0]*2) if TR.any() else 0),refj=refj,sec=sec,txt=txt,comp=cmpo,tab=tab,tiles=b''.join(tiles),lut=lut,lin=lin,lutb=lutb,linb=linb,nb=nb,ref=ref,mres=mres,mout=mout,pal=p,rms=rms,sprcost=best)
 def fontpix():
     a=asset(('T',0x4455a)); n=len(a)//32; o=np.zeros((n,8,8),np.uint8)
     for i in range(n):
@@ -204,6 +284,7 @@ def fontpix():
 FONT=fontpix()
 if __name__=='__main__':
     rec=pickle.load(open(R+'rec.pkl','rb'))
+    ORBE=rec[0]['orbe']
     with Pool() as p: r=p.map(go,rec,1)
     pickle.dump(r,open(R+'conv.pkl','wb')); tot=0;mk={}
     for q in r:
