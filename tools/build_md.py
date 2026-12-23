@@ -101,6 +101,9 @@ asm+=[' .balign 4']+mt+[' .long 0,0,0,0']; st=['T_SEC:']
 for q in cv:
     s=q['sec']; binf('S%d_tab'%s,w(q['tab'])); binf('S%d_til'%s,q['tiles']); binf('S%d_ref'%s,w(np.where(q['ref']<0,-1,q['ref']*2))); binf('S%d_lut'%s,q['lut'].tobytes()); binf('S%d_lin'%s,q['lin'].tobytes()); binf('S%d_lutb'%s,q['lutb'].tobytes()); binf('S%d_linb'%s,q['linb'].tobytes())
     st.append(' .long '+','.join('S%d_%s'%(s,x) for x in('tab','til','ref','lut','lin','lutb','linb'))+',0')
+yt=lambda box:w([(-1&0xffff) if y>271 or (not box and 41<y<57) else y+112-(0 if box or y<=41 else 24) for y in range(1024)])
+binf('T_YT0',yt(0)); binf('T_YT1',yt(1))
+_ln={q['sec']:q['lin'] for q in cv}; _ln[25]=_ln[1]; binf('T_ATR',b''.join(w([0x8000|int(_ln[s][h&15])<<13|(h&0xc0)<<5 for h in range(256)]) for s in range(27)))
 tx=cv[0]['txt']; assert len(tx[0])<=8192; binf('T_TXTT',tx[0]); binf('T_TXTM',w(tx[1])); asm.append(' .global T_TXTN\nT_TXTN: .long %d'%(len(tx[0])//2))
 s26=st.pop(); st.append(st[2]); st.append(s26)
 _t=pickle.load(open(R+'title.pkl','rb')); binf('T_TIT',_t[0]); asm.append(' .global T_TITE\nT_TITE:'); binf('T_TIM',_t[1]); binf('T_TIP',_t[2])
@@ -150,6 +153,7 @@ for a,h in((0x25722,'h_colA'),(0x257ae,'h_colA'),(0x25954,'h_colB'),(0x259b8,'h_
 W(0x28e7a,0x4e48); W(0x28e18,0x4e48)
 for a in(0x290f2,0x291c4,0x291da): assert struct.unpack_from('>H',img,a)[0]==0x3031; W(a,0x4e49)
 J(0x18c0,'h_post','jsr')
+J(0x12f0a,'h_objs'); J(0x23f96,'h_col1'); W(0x24072,0x4e75); J(0x23d08,'h_col0'); W(0x23e88,0x4e75); J(0x1800e,'h_clr16')
 W(0x21e72,0,0) # tabla de destinos en VRAM de texto (E0xxxx = espejo de la RAM en MD)
 for a in(0x1862,0x1888): J(a,'h_pause','jsr'); W(a+6,0x4e71)
 for a,h in((0x204ac,'vsA'),(0x2057a,'vsA'),(0xf6e,'vsA'),(0x50ee,'vsB'),(0x1a6a8,'vsB'),(0x43456,'vsC'),(0x41e52,'vsD'),(0x43e94,'vsD'),(0x185ac,'vcA'),(0x18616,'vcA'),(0x1864e,'vcA'),(0x18672,'vcA'),(0x19db0,'vcB')): J(a,'h_'+h,'jsr')

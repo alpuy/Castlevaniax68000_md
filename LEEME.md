@@ -24,6 +24,11 @@ Probado con los volcados "(Disk 1 of 2)[a]" y "(Disk 2 of 2)[a3]".
 
 En el menú: elegir jugador, NAME ENTRY y escribir un nombre. La partida se guarda desde GAME OVER → SAVE.
 
+## Velocidad
+
+La lógica va a 60 ticks por segundo (medido en emulador con mandos automáticos; la fase 18 queda en 59,3).
+Si un tick no cabe en un cuadro se omite esa imagen, no el tick: el juego no se ralentiza.
+
 ## Cómo está hecho
 
 - `tools/boot, rec, title, fin`: ejecutan el juego original en un emulador mínimo (`emu/x68.c` + Musashi) y capturan qué gráficos usa cada fase.

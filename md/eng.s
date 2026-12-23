@@ -51,7 +51,6 @@ _start: move.w #0x2700,%sr
  CW h_txt0,c_txtclr0
  CW h_txt4,c_txtclr4
  CW h_char,c_char
- CW h_build,c_build
  CW h_bgm,c_bgm
  CW h_vsA,c_vsA
  CW h_vsB,c_vsB
@@ -84,10 +83,180 @@ t_9: movem.l %d0-%d7/%a0-%a6,-(%sp)
 h_pause: tst.b startp
  rts
 h_post: addq.w #1,0xFF0CAA
- jmp c_tick
+ jsr c_tick
+ tst.w pend
+ beq.s 1f
+ clr.w pend          | el tick se paso de un cuadro: el siguiente empieza ya
+ bsr readpad
+ addq.l #4,%sp
+ .global h_next
+h_next: jmp TEXT+0x1834
+1: rts
  .global h_rts
 h_rts: rts
 
+ .global h_build,build,palhalf,chconv
+h_build: movem.l %d0-%d7/%a0-%a6,-(%sp)
+ jsr c_build
+ movem.l (%sp)+,%d0-%d7/%a0-%a6
+ rts
+| build(s,e,lin): lista de sprites X68000 -> tabla de sprites del VDP; devuelve cuantos
+build: movem.l %d2-%d7/%a2-%a6,-(%sp)
+ move.l 48(%sp),%a0
+ move.l 56(%sp),%a5
+ move.l 52(%sp),-(%sp)
+ lea A_SAT,%a1
+ lea T_YT0,%a2          | y del X68000 -> y del VDP, o -1 si no se ve
+ tst.w boxmode
+ beq.s 1f
+ lea T_YT1,%a2
+1: lea A_SLOTPAL,%a3
+ lea A_CAGE,%a4
+ lea A_SLOTCACHE,%a6
+ move.w #0x501,%d7      | tamano 2x2 y enlace al siguiente
+ move.w frame,%d6
+1: cmpa.l (%sp),%a0
+ bcc 9f
+ movem.w (%a0)+,%d0-%d3
+ andi.w #3,%d3
+ beq.s 1b
+ andi.w #0x3FF,%d0
+ beq.s 1b
+ cmpi.w #271,%d0
+ bhi.s 1b
+ andi.w #0x3FF,%d1
+ add.w %d1,%d1
+ move.w (%a2,%d1.w),%d1
+ bmi.s 1b
+ moveq #0,%d3
+ move.b %d2,%d3
+ move.w %d2,-(%sp)
+ moveq #0,%d5
+ move.b (%sp)+,%d5
+ moveq #15,%d2
+ and.w %d5,%d2
+ moveq #0,%d4
+ move.b (%a6,%d3.w),%d4
+ bmi.s 5f
+ cmp.b (%a3,%d3.w),%d2
+ bne.s 5f
+3: add.w %d4,%d4
+ move.w %d6,(%a4,%d4.w)
+ add.w %d4,%d4
+ add.w %d5,%d5
+ add.w (%a5,%d5.w),%d4   | atributo segun paleta y volteos
+ move.w %d1,(%a1)+
+ move.w %d7,(%a1)+
+ move.w %d4,(%a1)+
+ addi.w #112,%d0
+ move.w %d0,(%a1)+
+ addq.b #1,%d7
+ cmpi.b #65,%d7
+ bne.s 1b
+9: addq.l #4,%sp
+ moveq #0,%d0
+ move.b %d7,%d0
+ subq.w #1,%d0
+ movem.l (%sp)+,%d2-%d7/%a2-%a6
+ rts
+5: movem.l %d0-%d1/%a0-%a1,-(%sp)
+ move.l %d2,-(%sp)
+ move.l %d3,-(%sp)
+ jsr c_miss
+ addq.l #8,%sp
+ move.w %d0,%d4
+ movem.l (%sp)+,%d0-%d1/%a0-%a1
+ tst.w %d4
+ bmi 1b
+ bra 3b
+palhalf: movem.l %d2/%a2-%a3,-(%sp)
+ move.l 16(%sp),%a0
+ move.l 20(%sp),%a2
+ move.w 26(%sp),%d1
+ lea SH_PAL,%a1
+ lea 0xC00000,%a3
+ moveq #0,%d0
+ moveq #0,%d2
+1: move.w (%a0)+,%d0
+ bmi.s 2f
+ move.w (%a1,%d0.w),%d0
+ andi.w #0xFFFE,%d0
+ move.w (%a2,%d0.l),(%a3)
+ dbra %d1,1b
+ movem.l (%sp)+,%d2/%a2-%a3
+ rts
+2: move.w %d2,(%a3)
+ dbra %d1,1b
+ movem.l (%sp)+,%d2/%a2-%a3
+ rts
+chconv: move.l 4(%sp),%a1
+ move.l 8(%sp),%a0
+ move.l %a2,-(%sp)
+ lea 0xC00000,%a2
+ moveq #0,%d0
+ .rept 16
+ move.b (%a0)+,%d0
+ move.b (%a1,%d0.w),-(%sp)
+ move.w (%sp)+,%d1
+ move.b (%a0)+,%d0
+ move.b (%a1,%d0.w),%d1
+ move.w %d1,(%a2)
+ .endr
+ move.l (%sp)+,%a2
+ rts
+ .global h_objs,h_col1,h_col0,h_clr16
+| recorre los 59 objetos (0E06..1915) y llama a su rutina
+h_objs:
+ .set K,0
+ .rept 59
+ move.w 0xFF0E06+K,%d0
+ beq.s 1f
+ lea 0xFF0E06+K,%a0
+ bsr objgo
+1:
+ .set K,K+0x30
+ .endr
+ rts
+objgo: asl.w #3,%d0
+ lea TEXT+0x12f32,%a6
+ movea.l (%a6,%d0.w),%a6
+ jmp (%a6)
+| colisiones contra los 56 objetos 0E96..1915: solo entra en los que tienen la marca
+ .macro COLS name,bit,body
+\name:
+ .set K,0
+ .rept 56
+ btst #\bit,0xFF0E98+K
+ beq.s 1f
+ lea 0xFF0E96+K,%a1
+ bsr.w \name\()go
+1:
+ .set K,K+0x30
+ .endr
+ .endm
+ COLS h_col1,1
+ rts
+h_col1go: jmp TEXT+0x23fa6
+ COLS h_col0,0
+ jmp TEXT+0x23e96
+h_col0go: jmp TEXT+0x23d18
+| borra un bloque de 16x16 del fondo (a6 = direccion GVRAM virtual)
+h_clr16: movem.l %d0-%d1/%a4-%a5,-(%sp)
+ move.l %a6,%a5
+ move.w blankw,%d0
+ bmi.s 1f
+ bsr h_cell
+ lea 0x10(%a5),%a5
+ move.w blankw,%d0
+ bsr h_cell
+ lea 0x1FF0(%a5),%a5
+ move.w blankw,%d0
+ bsr h_cell
+ lea 0x10(%a5),%a5
+ move.w blankw,%d0
+ bsr h_cell
+1: movem.l (%sp)+,%d0-%d1/%a4-%a5
+ rts
  .global blkcopy
 blkcopy: move.l 4(%sp),%a1
  move.l 8(%sp),%a0
@@ -173,7 +342,14 @@ h_cell: movem.l %d2-%d6/%a0-%a2,-(%sp)
  move.w %d4,(%a0)
  btst #13,%d3
  beq.s 1f
- moveq #0,%d3
+ andi.w #0xFF,%d3
+ beq.s 1f
+ add.w %d3,%d3
+ lea 0xFF4A00,%a1
+ subq.w #1,(%a1,%d3.w)
+ bne.s 6f
+ subq.w #1,chlive
+6: moveq #0,%d3
 1:
  lea 0xFFC000,%a1
  lea 0xFFD000,%a2
@@ -292,39 +468,46 @@ h_blk: move.l %a6,-(%sp)
 | --- lectura de colision con parches dinamicos
  .macro COL name,reg
  .global \name
-\name: movem.l %d1-%d2/%a0-%a1,-(%sp)
+\name: movem.l %d0-%d1/%a0,-(%sp)   | del original solo cambia el byte bajo de d0
  lea (%a6,\reg\().l),%a0
- move.l %a0,%d1
- tst.w ovn
- beq.s 1f
+ move.l %a0,%d0
+ move.l %d0,colad
+ move.w #0x7FF,%d1
+ and.w %d0,%d1
+ andi.l #0x7FFFF,%d0
+ lsr.l #8,%d0
+ lsr.w #1,%d0
+ andi.w #0x3FC,%d0
+ move.w %d0,%a0
+ adda.l #0xFF3800,%a0
+ move.l (%a0),%d0
+ bmi.s 4f                | trozo con parches dinamicos
+1: movea.l %d0,%a0
+ move.b (%a0,%d1.w),3(%sp)
+2: movem.l (%sp)+,%d0-%d1/%a0
+ andi.b #0x38,%d0
+ rts
+4: movem.l %d1-%d2/%a1,-(%sp)
+ move.l colad,%d1
  move.w %d1,%d2
  swap %d1
  lsr.w #2,%d1
  roxr.w #1,%d2
  bsr ovfind
- beq.s 1f
- move.w 2(%a1),%d0
- lsr.w #8,%d0
- bra.s 2f
-1: lea (%a6,\reg\().l),%a0
- move.l %a0,%d1
- andi.l #0x7FFFF,%d1
- move.w %d1,%d2
- andi.w #0x7FF,%d2
- lsr.l #8,%d1
- lsr.l #1,%d1
- andi.w #0x3FC,%d1
- lea 0xFF3800,%a0
- move.l (%a0,%d1.w),%a0
- move.b (%a0,%d2.w),%d0
-2: movem.l (%sp)+,%d1-%d2/%a0-%a1
- andi.b #0x38,%d0
- rts
+ beq.s 5f
+ move.b 2(%a1),%d0
+ movem.l (%sp)+,%d1-%d2/%a1
+ move.b %d0,3(%sp)
+ bra.s 2b
+5: movem.l (%sp)+,%d1-%d2/%a1
+ bra.s 1b
  .endm
  COL h_colA,%d0
  COL h_colB,%d6
 | busca clave d2 (offset>>1, !=0) en tabla hash; a1=entrada; Z=1 si vacia
 ovfind: move.w %d2,%d1
+ lsr.w #7,%d1
+ add.w %d2,%d1
  andi.w #0xFF,%d1
 1: lsl.w #2,%d1
  lea 0xFF4400,%a1
@@ -363,6 +546,15 @@ ovfind: move.w %d2,%d1
  bsr x6
  move.w (%a6),2(%a1)
  exg %a0,%a6
+ move.l %a0,%d1         | marca el trozo de 2 KB
+ andi.l #0x7FFFF,%d1
+ lsr.l #8,%d1
+ lsr.l #1,%d1
+ andi.w #0x3FC,%d1
+ move.l %a0,-(%sp)
+ lea 0xFF3800,%a0
+ bset #7,(%a0,%d1.w)
+ move.l (%sp)+,%a0
 1: move.w 6(%sp),%d1
  \op %d1,2(%a1)
 2: movem.l (%sp)+,%d0-%d3/%a0-%a1
@@ -386,6 +578,7 @@ v_blank: movem.l %d0-%d7/%a0-%a6,-(%sp)
  movem.l (%sp)+,%d0-%d7/%a0-%a6
  jmp TEXT+0x1814
 1: addq.w #1,lagcnt
+ move.w #1,pend
  movem.l (%sp)+,%d0-%d7/%a0-%a6
  movem.l %d0/%a0-%a1,-(%sp)
  jmp TEXT+0x17dc
@@ -429,16 +622,17 @@ t_line_f: addq.l #2,2(%sp)
 t_snd: move.w %d0,lastsnd
  jmp K_TRAP
 t_snd3: jmp K_TRAP3
- .global t_snd3,h_fm,h_fm2,h_song,s_kinit,s_tick
-h_fm: movem.l %d0/%a0,-(%sp)
- moveq #0,%d0
+ .global t_snd3,h_fm,h_fm2,h_song,s_kinit,s_ticks,s_push,s_ops
+h_fm: move.w %d0,-(%sp)
+ move.l %a0,-(%sp)
+ clr.w %d0
  move.b %d1,%d0
  lea 0xFFFFFB00,%a0
  adda.w %d0,%a0
- cmpi.b #0x20,%d0
- bcs.s 2f
  cmp.b (%a0),%d2
  bne.s 2f
+ cmpi.b #0x20,%d0
+ bcs.s 2f
  cmpi.b #0xA5,%d2
  bne.s 1f
 2: move.b %d2,(%a0)
@@ -448,7 +642,8 @@ h_fm: movem.l %d0/%a0,-(%sp)
  move.b %d1,(%a0)+
  move.b %d2,(%a0)+
  move.w %a0,rqp
-1: movem.l (%sp)+,%d0/%a0
+1: movea.l (%sp)+,%a0
+ move.w (%sp)+,%d0
  rts
 h_fm2: move.w %d2,-(%sp)
  move.b (%a1)+,%d2
@@ -480,15 +675,226 @@ h_song: cmpi.b #0x16,%d0
  dbra %d0,2b
  movem.l (%sp)+,%d0/%a0
  rts
+ .global h_trk
+h_trk: btst #4,0x15c(%a2)
+ bne 8f
+ tst.b 0xb44(%a2)
+ bne 8f
+1: tst.b 1(%a0)
+ beq.s 7f
+ cmpi.w #1,0x12(%a0)
+ beq.s 6f
+ cmpi.b #5,%d7
+ bcs.s 2f
+ tst.b 0x461(%a0)
+ bne.s 6f
+ tst.b 0x1d(%a0)
+ bmi.s 6f
+2: move.b 0x1c(%a0),%d0
+ btst #0,%d0
+ bne.s 5f
+ move.b 0x18(%a0),%d0
+ or.b 0x4e(%a0),%d0
+ or.b 0x26(%a0),%d0
+ bne.s 6f
+ move.b 0x1e(%a0),%d0
+ btst #1,%d0
+ bne.s 6f
+ tst.b %d0
+ bpl.s 5f
+ cmpi.w #1,0x28(%a0)
+ beq.s 6f
+ subq.w #1,0x28(%a0)
+5: subq.w #1,0x12(%a0)
+7: lea 0xa0(%a0),%a0
+ addq.b #1,%d7
+ cmpi.b #8,%d7
+ bne.s 1b
+ rts
+6: jsr KMD+0x2db4
+ lea 0xa0(%a0),%a0
+ addq.b #1,%d7
+ cmpi.b #8,%d7
+ bne 1b
+ rts
+8: tst.b 1(%a0)
+ beq.s 9f
+ jsr KMD+0x2db4
+9: lea 0xa0(%a0),%a0
+ addq.b #1,%d7
+ cmpi.b #8,%d7
+ bne.s 8b
+ rts
 s_kinit: movem.l %d2-%d7/%a2-%a6,-(%sp)
  jsr K_INIT
  movem.l (%sp)+,%d2-%d7/%a2-%a6
  rts
-s_tick: movem.l %d2-%d7/%a2-%a6,-(%sp)
+| s_ticks(n): n ticks del controlador
+s_ticks: movem.l %d2-%d7/%a2-%a6,-(%sp)
+ move.w 50(%sp),%d0
+1: move.w %d0,-(%sp)
  lea KB2,%a2
  jsr K_TICK
+ move.w (%sp)+,%d0
+ subq.w #1,%d0
+ bne.s 1b
  movem.l (%sp)+,%d2-%d7/%a2-%a6
  rts
+| s_push(st,n,w): copia n ternas al anillo del Z80 desde la posicion w; devuelve w
+s_push: movem.l %a2-%a3,-(%sp)
+ move.l 12(%sp),%a0
+ move.w 18(%sp),%d1
+ moveq #0,%d0
+ move.b 23(%sp),%d0
+ lea 0xA01000,%a1
+ lea 0xA01100,%a2
+ lea 0xA01200,%a3
+ subq.w #1,%d1
+1: move.b (%a0)+,(%a1,%d0.w)
+ move.b (%a0)+,(%a2,%d0.w)
+ move.b (%a0)+,(%a3,%d0.w)
+ addq.b #1,%d0
+ dbra %d1,1b
+ movem.l (%sp)+,%a2-%a3
+ rts
+| s_ops(q,n,st,chm): traduce registros de operador de voces FM; para en el primero que no lo sea o tras n. Devuelve cuantos
+s_ops: movem.l %d2-%d5/%a2-%a6,-(%sp)
+ move.l 40(%sp),%a0
+ move.w 46(%sp),%d5
+ move.l 48(%sp),%a1
+ move.l 52(%sp),%a2
+ lea OPREG,%a3
+ lea OPMSK,%a4
+ lea VPT(%pc),%a5
+ moveq #0,%d0
+ bra 2f
+1: move.b (%a0)+,%d0
+ cmpi.b #0x40,%d0
+ bcs 5f
+ moveq #7,%d2
+ and.b %d0,%d2
+ move.b (%a2,%d2.w),%d2
+ cmpi.b #5,%d2
+ bcc 8f
+ move.b (%a0)+,%d1
+ move.b (%a5,%d2.w),(%a1)+
+ move.b 5(%a5,%d2.w),%d3
+ add.b (%a3,%d0.w),%d3
+ move.b %d3,(%a1)+
+ and.b (%a4,%d0.w),%d1
+ move.b %d1,(%a1)+
+2: dbra %d5,1b
+ moveq #0,%d5
+ bra.s 4f
+3: addq.w #1,%d5
+4: move.w 46(%sp),%d0
+ sub.w %d5,%d0
+ move.l %a1,s_out
+ movem.l (%sp)+,%d2-%d5/%a2-%a6
+ rts
+5: cmpi.b #0x30,%d0     | KF: se guarda para la siguiente nota
+ bcs.s 6f
+ cmpi.b #0x38,%d0
+ bcc 3b
+ bsr 9f
+ move.b (%a0)+,2(%a6)
+ bra 2b
+6: cmpi.b #0x28,%d0     | KC: nota
+ bcs 7f
+ bsr 9f
+ moveq #0,%d2
+ move.b %d0,%d2
+ andi.w #7,%d2
+ move.b (%a2,%d2.w),%d2
+ cmpi.b #5,%d2
+ bcc 3b
+ moveq #0,%d1
+ move.b (%a0)+,%d1
+ move.b %d1,1(%a6)
+ moveq #15,%d3
+ and.b %d1,%d3
+ move.b NIDX(%pc,%d3.w),%d3
+ lsl.w #6,%d3
+ moveq #0,%d4
+ move.b 2(%a6),%d4
+ lsr.b #2,%d4
+ add.w %d4,%d3
+ add.w %d3,%d3
+ lea T_FN,%a6
+ move.w (%a6,%d3.w),%d3
+ move.b (%a5,%d2.w),%d4
+ move.b 5(%a5,%d2.w),%d2
+ andi.b #0x70,%d1
+ lsr.b #1,%d1
+ move.b %d4,(%a1)+
+ addi.b #0xA4,%d2
+ move.b %d2,(%a1)+
+ move.w %d3,-(%sp)
+ or.b (%sp)+,%d1
+ move.b %d1,(%a1)+
+ move.b %d4,(%a1)+
+ subq.b #4,%d2
+ move.b %d2,(%a1)+
+ move.b %d3,(%a1)+
+ bra 2b
+NIDX: .byte 0,1,2,3,3,4,5,6,6,7,8,9,9,10,11,11
+8: cmpi.b #0x60,%d0     | operador de una voz del PSG: solo interesan volumen y caida
+ bcs.s 8f
+ cmpi.b #0x80,%d0
+ bcs.s 0f
+ cmpi.b #0xA0,%d0
+ bcs.s 8f
+ moveq #0x18,%d2
+ and.b %d0,%d2
+ cmpi.b #0x18,%d2
+ beq 3b
+8: addq.l #1,%a0
+ bra 2b
+0: bsr.s 9f
+ moveq #0x18,%d2
+ and.b %d0,%d2
+ lsr.b #3,%d2
+ moveq #0x7f,%d1
+ and.b (%a0)+,%d1
+ move.b %d1,6(%a6,%d2.w)
+ bra 2b
+7: cmpi.b #8,%d0        | tecla
+ bne 3b
+ moveq #7,%d2
+ and.b (%a0),%d2
+ move.b (%a2,%d2.w),%d2
+ cmpi.b #5,%d2
+ bcc 3b
+ moveq #0x78,%d1
+ and.b (%a0)+,%d1
+ add.b %d1,%d1
+ clr.b (%a1)+
+ move.b #0x28,(%a1)+
+ or.b VKEY(%pc,%d2.w),%d1
+ move.b %d1,(%a1)+
+ bra 2b
+9: moveq #7,%d2         | a6 = &SH[canal] (12 bytes)
+ and.w %d0,%d2
+ add.w %d2,%d2
+ add.w %d2,%d2
+ lea 0xFFFFF6C0,%a6
+ adda.w %d2,%a6
+ add.w %d2,%d2
+ adda.w %d2,%a6
+ rts
+VKEY: .byte 0,1,2,4,5,0
+VPT: .byte 0,0,0,2,2, 0,1,2,0,1
+ .balign 2
+OPREG: .fill 64,1,0
+ .irp t,0x30,0x40,0x50,0x60,0x70,0x80
+ .irp s,0,4,8,12
+ .fill 8,1,\t+\s
+ .endr
+ .endr
+OPMSK: .fill 64,1,0
+ .irp m,0x7f,0x7f,0xdf,0x1f,0x1f,0xff
+ .fill 32,1,\m
+ .endr
 t_zero: moveq #0,%d0
  rte
  .global io_ret0,io_joy,io_two
@@ -540,6 +946,16 @@ t_err: move.w #0x2700,%sr
  BV scB,0xFF2DB3
  BV bgon,0xFF2DB4
  BV txton,0xFF2DB5
+ BV chlive,0xFF2DB6
+ BV chclk,0xFF2DB8
+ BV spclk,0xFF2DBA
+ BV s_out,0xFFF6BC
+ BV dispcnt,0xFF2DC0
+ BV chbud,0xFF2DC2
+ BV vcn,0xFF2DC4
+ BV blankw,0xFF2DC6
+ BV colad,0xFF2DC8
+ BV pend,0xFF2DBC
  BV rqp,0xFFF6B0
  BV chm,0xFFF6B2
  BV sacc,0xFFF6B6

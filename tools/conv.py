@@ -95,15 +95,18 @@ def go(rec):
                 if use[c][i]>0: cols.append(256+c*16+i);w.append(use[c][i]/tot+1e-4)
         if not cols: return [],0
         return reduce_cols(cols,w,14 if 0 in g else 15)
-    g=[[0],[c for c in cs if c]]; best=cost(g[0])[1]+cost(g[1])[1]
+    # linea 1 = paleta 1 (protagonista) tal cual: sus tiles van por DMA directa desde ROM. El resto, en la linea que menos error de
+    H=[256+16+i for i in range(1,16)]; hq=PAL[H].astype(float)
+    def cost1(c): return float(sum(use[c][i]*(((PAL[256+c*16+i]-hq)**2*W).sum(-1)).min() for i in range(1,16))/tot)
+    g=[[0]+[c for c in cs if c>1],[1]]; best=cost(g[0])[1]
     for it in range(4):
         ch=False
         for c in cs:
-            if c==0: continue
-            a=0 if c in g[0] else 1; h=[list(g[0]),list(g[1])]; h[a].remove(c);h[1-a].append(c); v=cost(h[0])[1]+cost(h[1])[1]
+            if c<=1: continue
+            a=0 if c in g[0] else 1; h=[list(g[0]),list(g[1])]; h[a].remove(c);h[1-a].append(c); v=cost(h[0])[1]+sum(cost1(x) for x in h[1] if x!=1)
             if v<best-1e-9: best=v;g=h;ch=True
         if not ch: break
-    L=[[-1]+cost(g[0])[0],cost(g[1])[0]]  # -1 = negro fijo
+    L=[[-1]+cost(g[0])[0],H]  # -1 = negro fijo
     # ---- fondos
     mres,mout=maps(rec); used=collections.Counter()
     for k,o in mout.items():
@@ -171,6 +174,7 @@ def go(rec):
         l=0 if c in g[0] else 1; q=np.array([[0,0,0] if r<0 else pf[r] for r in L[l]]); m=np.zeros(16,int)
         for i in range(1,16): 
             dd_=((pf[256+c*16+i]-q)**2*W).sum(-1); m[i]=int(dd_.argmin())+1
+        if c==1: l=1; m=np.arange(16)
         for v in range(256): lut[c,v]=m[v>>4]<<4|m[v&15]
         lin[c]=l
     txt=None

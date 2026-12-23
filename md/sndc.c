@@ -4,7 +4,7 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned long u32;
 #define V16(a) (*(volatile u16*)(a))
 #define V32(a) (*(volatile u32*)(a))
 extern u8 KT_LOCK,KT_R,KT_8; extern u32 KT_ADP; extern const u32 KINIT[]; extern const u16 T_FN[],T_PT[]; extern const u8 T_CHM[],T_Z80[],T_Z80E[];
-extern void s_kinit(void),s_tick(void);
+extern void s_kinit(void),s_ticks(u16 n); extern u8*s_out; extern u8 s_push(const u8*st,u16 n,u8 w); extern u16 s_ops(const u8*q,u16 n,u8*st,const u8*chm);
 extern u16 rqp; extern const u8*chm; extern u16 sacc; extern u8 swr,schg,nst;
 #define RQ 0xFFF780UL
 #define RQE 0xFFFA40UL
@@ -21,7 +21,7 @@ static const u16 DEC[32]={0,2,4,6,8,10,14,22,30,42,60,84,120,168,238,336,476,674
 static void busreq(void){ V16(0xA11100)=0x100; while(V16(0xA11100)&0x100); }
 static void busrel(void){ V16(0xA11100)=0; }
 static void fm(u8 pt,u8 r,u8 v){ volatile u8*q=ST+nst*3; q[0]=pt; q[1]=r; q[2]=v; nst++; }
-static void flush(void){ if(!nst) return; busreq(); u8*q=ST; u8 w=swr; for(u16 i=nst;i;i--){ Z(0x1000+w)=q[0]; Z(0x1100+w)=q[1]; Z(0x1200+w)=q[2]; w++; q+=3; } swr=w; Z(0x1300)=w; busrel(); nst=0; }
+static void flush(void){ if(!nst) return; busreq(); u8 w=s_push(ST,nst,swr); swr=w; Z(0x1300)=w; busrel(); nst=0; }
 static void one(u8 r,u8 v){
   if(r==8){ u8 c=v&7,p=chm[c]; if(p<5) fm(0,0x28,((v&0x78)<<1)|KCH[p]); else { PS*s=&PSG[p-8]; s->ch=c; if(v&0x78){ if(!s->on){s->env=0;s->ph=0;} s->on=1; } else s->on=0; } return; }
   if(r<0x20) return;
@@ -46,10 +46,11 @@ void s_init(void){ for(u32 a=0xFFEC00;a<0xFFFB00;a+=4) V32(a)=0; for(u32 a=0xFFF
   for(u16 i=0;i<4;i++)V8(0xC00011)=0x9f|(i<<5);
   fm(0,0x22,0);fm(0,0x27,0);fm(0,0x2B,0x80);fm(0,0x2A,0x80); for(u8 i=0;i<3;i++){fm(0,0xB4+i,0xC0);fm(2,0xB4+i,0xC0);fm(0,0x28,i);fm(0,0x28,i+4);} flush(); }
 void s_frame(void){ if(KT_LOCK) return;
-  sacc+=1043; while(sacc>=256){ sacc-=256; s_tick(); }
+  sacc+=1043; s_ticks(sacc>>8); sacc&=255;
   busreq(); u8 sp=(u8)(Z(0x1301)-swr-1);
   if(KT_ADP){ const u32*e=(u32*)KT_ADP; KT_ADP=0; u8 spd=3; if(!KT_R){ if(e[3]) e+=2; else spd=24; } if(e[1]){ u32 a=e[0]; u16 b=a>>15; Z(0x1303)=b;Z(0x1304)=b>>8;Z(0x1306)=a;Z(0x1307)=0x80|((a>>8)&0x7f);Z(0x1308)=e[1];Z(0x1309)=e[1]>>8;Z(0x130a)=spd;Z(0x1302)=1; } }
   busrel();
   if(schg){ schg=0; for(u16 i=0;i<5;i++)fm(0,0x28,KCH[i]); for(u16 i=0;i<3;i++)PSG[i].on=0; sp-=5; }
-  u8*q=(u8*)RQ,*e=(u8*)(0xFF0000UL|rqp); while(q<e&&sp>=2){ u8 b=nst; one(q[0],q[1]); sp-=nst-b; q+=2; if(nst>=60)flush(); } flush();
+  u8*q=(u8*)RQ,*e=(u8*)(0xFF0000UL|rqp); if(sp>60)sp=60; /* como mucho 30 registros por cuadro: el resto espera al siguiente */
+  if(q<e){ u16 left=sp>>1; for(;;){ u16 n=((u16)(e-q))>>1; if(n>left)n=left; if(!n)break; if(n>28)n=28; u16 k=s_ops(q,n,ST,chm); nst=((u16)((u32)s_out-(u32)ST)*43)>>7; q+=k*2; left-=k; if(k<n){ one(q[0],q[1]); q+=2; left--; } flush(); } } flush();
   u8*d=(u8*)RQ; while(q<e)*d++=*q++; rqp=(u16)(u32)d; if((frm^=1)) psg(); }
